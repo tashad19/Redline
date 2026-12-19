@@ -1,14 +1,21 @@
 export const STAGES = [
   "load_failure",
-  "classify_failure",
+  "investigate_failure",
   "plan_repair",
   "verify_plan",
   "write_morning_report"
 ] as const;
 export type StageName = (typeof STAGES)[number];
 
-export type FailureCategory = "test" | "lint" | "type-check" | "dependency" | "infrastructure" | "unknown";
-export type RiskLevel = "low" | "medium" | "high" | "unknown";
+export const CATEGORIES = ["test", "lint", "type_check", "dependency", "infrastructure", "unknown"] as const;
+export type FailureCategory = (typeof CATEGORIES)[number];
+
+export const RISK_LEVELS = ["low", "medium", "high", "unknown"] as const;
+export type RiskLevel = (typeof RISK_LEVELS)[number];
+
+export const ACTION_TYPES = ["attempt_repair", "gather_more_information", "report_infrastructure", "escalate_to_human"] as const;
+export type RecommendedActionType = (typeof ACTION_TYPES)[number];
+
 export type PlanAction = "attempt_fix" | "report_only" | "escalate";
 export type ReportOutcome = "fix_plan_verified" | "no_code_change" | "escalated" | "verification_failed";
 
@@ -25,20 +32,34 @@ export type FailedCiRun = {
   changedFiles: string[];
 };
 
-export type Classification = {
+export type InvestigationProvenance = {
+  agent: "failure-investigator";
+  provider: string;
+  providerKind: "live" | "scripted";
+  modelCalls: number;
+  repairs: number;
+  totalTokens: number | null;
+  durationMs: number;
+};
+
+/** The Failure Investigator's validated diagnosis. Every evidence line has been checked against the supplied log. */
+export type Investigation = {
   category: FailureCategory;
-  confidence: "high" | "low";
-  rationale: string;
+  confidence: number;
+  rootCause: string;
   evidence: Evidence[];
-  errorCodes: string[];
-  referencedFiles: string[];
-  candidates: { category: FailureCategory; matches: number }[];
+  suspectedFiles: string[];
+  recommendedAction: { type: RecommendedActionType; detail: string };
+  repairRisk: RiskLevel;
+  humanReviewRequired: boolean;
+  provenance: InvestigationProvenance;
 };
 
 export type RepairPlan = {
   category: FailureCategory;
   action: PlanAction;
   risk: RiskLevel;
+  humanReviewRequired: boolean;
   policyRule: string;
   summary: string;
   suspectedRootCause: string;
@@ -58,7 +79,7 @@ export type VerificationResult = {
   note: string;
 };
 
-export type RunHistory = { processes: number; resumes: number; reexecutedStages: string[] };
+export type RunHistory = { processes: number; resumes: number; reexecutedStages: string[]; investigatorModelCalls: number };
 
 export type MorningReport = {
   runId: string;

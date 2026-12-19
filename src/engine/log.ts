@@ -48,11 +48,13 @@ export function summarizeHistory(records: readonly LogRecord[]): RunHistory {
   const completed = new Map<string, number>();
   let processes = 0;
   let resumes = 0;
+  let investigatorModelCalls = 0;
   for (const record of records) {
     if (record.event === "process.started") {
       processes += 1;
       if (record.mode === "resumed") resumes += 1;
     }
+    if (record.event === "investigator.model_response" || record.event === "investigator.model_failure") investigatorModelCalls += 1;
     const stage = typeof record.stage === "string" ? record.stage : null;
     if (stage === null) continue;
     if (record.event === "stage.started") started.set(stage, (started.get(stage) ?? 0) + 1);
@@ -61,5 +63,5 @@ export function summarizeHistory(records: readonly LogRecord[]): RunHistory {
   const reexecutedStages = [...started.entries()]
     .filter(([stage, count]) => count > (completed.get(stage) ?? 0) && count > 1)
     .map(([stage]) => stage);
-  return { processes, resumes, reexecutedStages };
+  return { processes, resumes, reexecutedStages, investigatorModelCalls };
 }

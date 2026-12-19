@@ -1,0 +1,29 @@
+{
+  "description": "Recorded Failure Investigator reply for fixtures/sample-failed-ci.json. Replayed instead of calling a live model; the report labels it as scripted.",
+  "turns": [
+    {
+      "json": {
+        "category": "type_check",
+        "confidence": 0.93,
+        "rootCause": "The pull request introduced two TypeScript compile errors in src/cart/total.ts: a string is passed where a number is expected (TS2345) and a possibly undefined value is returned as a number (TS2322).",
+        "evidence": [
+          {
+            "line": 4,
+            "quote": "src/cart/total.ts(17,32): error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'."
+          },
+          {
+            "line": 5,
+            "quote": "src/cart/total.ts(24,5): error TS2322: Type 'undefined' is not assignable to type 'number'."
+          }
+        ],
+        "suspectedFiles": ["src/cart/total.ts"],
+        "recommendedAction": {
+          "type": "attempt_repair",
+          "detail": "Convert the string argument to a number at src/cart/total.ts:17 and handle the undefined return at line 24."
+        },
+        "repairRisk": "medium",
+        "humanReviewRequired": false
+      }
+    }
+  ]
+}

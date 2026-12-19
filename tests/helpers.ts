@@ -46,11 +46,24 @@ export function stageCounts(records: readonly LogRecord[]): Record<string, { sta
 
 export type CliResult = { code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string };
 
-export function startCli(args: string[]): { child: ChildProcess; done: Promise<CliResult> } {
+// The child must never pick up a real model or key from the developer's shell: tests replay recorded replies only.
+const ISOLATED_ENV = [
+  "REDLINE_INVESTIGATOR_MODEL",
+  "REDLINE_INVESTIGATOR_TIMEOUT_MS",
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "GROQ_API_KEY"
+];
+
+export function startCli(args: string[], env: Record<string, string> = {}): { child: ChildProcess; done: Promise<CliResult> } {
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, NODE_NO_WARNINGS: "1" };
+  for (const name of ISOLATED_ENV) delete childEnv[name];
   const child = spawn(process.execPath, ["src/cli.ts", ...args], {
     cwd: projectRoot,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, NODE_NO_WARNINGS: "1" }
+    env: { ...childEnv, ...env }
   });
   let stdout = "";
   let stderr = "";
@@ -63,8 +76,12 @@ export function startCli(args: string[]): { child: ChildProcess; done: Promise<C
   return { child, done };
 }
 
-export function runCli(args: string[]): Promise<CliResult> {
-  return startCli(args).done;
+export function runCli(args: string[], env: Record<string, string> = {}): Promise<CliResult> {
+  return startCli(args, env).done;
+}
+
+export function countEvents(runId: string, event: string): number {
+  return logOf(runId).filter((record) => record.event === event).length;
 }
 
 export async function waitForLog(runId: string, predicate: (record: LogRecord) => boolean, timeoutMs = 30_000): Promise<LogRecord> {

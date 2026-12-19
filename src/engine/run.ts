@@ -4,6 +4,7 @@ import type { AgentWorkflowRunStatus, AgentWorkflowStreamEvent } from "@future-a
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint-store.ts";
 import { CheckpointError, describeError } from "./errors.ts";
 import { ExecutionLog } from "./log.ts";
+import type { InvestigatorSettings } from "./investigator/model.ts";
 import type { MorningReport } from "./types.ts";
 import { buildWorkflow, createRunner, type EngineContext, type StageHooks } from "./workflow.ts";
 
@@ -11,6 +12,8 @@ export type RunOptions = {
   runId: string;
   runsDir: string;
   fixturePath: string;
+  /** The Failure Investigator's model and limits. Required: there is no default model. */
+  investigator: InvestigatorSettings;
   hooks?: StageHooks;
   now?: () => Date;
 };
@@ -68,12 +71,17 @@ export async function runOrResume(options: RunOptions): Promise<RunResult> {
           completed: [...saved.checkpoint.completedNodeIds],
           next: [...saved.checkpoint.nextNodeIds]
         };
-  log.write("process.started", { mode, resumedFrom });
+  log.write("process.started", {
+    mode,
+    resumedFrom,
+    investigator: { provider: options.investigator.model.label, kind: options.investigator.model.kind }
+  });
 
   const context: EngineContext = {
     runId,
     runDir,
     log,
+    investigator: options.investigator,
     ...(options.hooks ? { hooks: options.hooks } : {}),
     ...(options.now ? { now: options.now } : {})
   };

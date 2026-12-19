@@ -1,18 +1,17 @@
 import { StageError, type StageErrorCode } from "./errors.ts";
-import type {
-  Classification,
-  Evidence,
-  FailedCiRun,
-  FailureCategory,
-  PlanAction,
-  RepairPlan,
-  RiskLevel,
-  VerificationResult
+import {
+  ACTION_TYPES,
+  CATEGORIES,
+  RISK_LEVELS,
+  type Evidence,
+  type FailedCiRun,
+  type Investigation,
+  type PlanAction,
+  type RepairPlan,
+  type VerificationResult
 } from "./types.ts";
 
-const CATEGORIES: readonly FailureCategory[] = ["test", "lint", "type-check", "dependency", "infrastructure", "unknown"];
 const ACTIONS: readonly PlanAction[] = ["attempt_fix", "report_only", "escalate"];
-const RISKS: readonly RiskLevel[] = ["low", "medium", "high", "unknown"];
 
 type Obj = Record<string, unknown>;
 
@@ -112,24 +111,35 @@ export function parseFailedCiRun(stage: string, value: unknown, code: StageError
   };
 }
 
-export function parseClassification(stage: string, value: unknown): Classification {
+export function parseInvestigation(stage: string, value: unknown): Investigation {
   const r = new Reader(stage, "INVALID_STAGE_INPUT");
-  const root = r.obj(value, "classification");
-  const candidates = r.arr(root.candidates, "classification.candidates");
+  const root = r.obj(value, "investigation");
+  const action = r.obj(root.recommendedAction, "investigation.recommendedAction");
+  const provenance = r.obj(root.provenance, "investigation.provenance");
+  const confidence = r.num(root.confidence, "investigation.confidence");
+  if (confidence < 0 || confidence > 1) r.bad("investigation.confidence", "between 0 and 1");
+  const tokens = provenance.totalTokens;
   return {
-    category: r.oneOf(root.category, CATEGORIES, "classification.category"),
-    confidence: r.oneOf(root.confidence, ["high", "low"] as const, "classification.confidence"),
-    rationale: r.str(root.rationale, "classification.rationale"),
-    evidence: r.evidence(root.evidence, "classification.evidence"),
-    errorCodes: r.strings(root.errorCodes, "classification.errorCodes"),
-    referencedFiles: r.strings(root.referencedFiles, "classification.referencedFiles"),
-    candidates: candidates.map((candidate, index) => {
-      const item = r.obj(candidate, `classification.candidates[${index}]`);
-      return {
-        category: r.oneOf(item.category, CATEGORIES, `classification.candidates[${index}].category`),
-        matches: r.num(item.matches, `classification.candidates[${index}].matches`)
-      };
-    })
+    category: r.oneOf(root.category, CATEGORIES, "investigation.category"),
+    confidence,
+    rootCause: r.str(root.rootCause, "investigation.rootCause"),
+    evidence: r.evidence(root.evidence, "investigation.evidence"),
+    suspectedFiles: r.strings(root.suspectedFiles, "investigation.suspectedFiles"),
+    recommendedAction: {
+      type: r.oneOf(action.type, ACTION_TYPES, "investigation.recommendedAction.type"),
+      detail: r.str(action.detail, "investigation.recommendedAction.detail")
+    },
+    repairRisk: r.oneOf(root.repairRisk, RISK_LEVELS, "investigation.repairRisk"),
+    humanReviewRequired: r.bool(root.humanReviewRequired, "investigation.humanReviewRequired"),
+    provenance: {
+      agent: r.oneOf(provenance.agent, ["failure-investigator"] as const, "investigation.provenance.agent"),
+      provider: r.str(provenance.provider, "investigation.provenance.provider"),
+      providerKind: r.oneOf(provenance.providerKind, ["live", "scripted"] as const, "investigation.provenance.providerKind"),
+      modelCalls: r.num(provenance.modelCalls, "investigation.provenance.modelCalls"),
+      repairs: r.num(provenance.repairs, "investigation.provenance.repairs"),
+      totalTokens: tokens === null ? null : r.num(tokens, "investigation.provenance.totalTokens"),
+      durationMs: r.num(provenance.durationMs, "investigation.provenance.durationMs")
+    }
   };
 }
 
@@ -139,7 +149,8 @@ export function parseRepairPlan(stage: string, value: unknown): RepairPlan {
   return {
     category: r.oneOf(root.category, CATEGORIES, "plan.category"),
     action: r.oneOf(root.action, ACTIONS, "plan.action"),
-    risk: r.oneOf(root.risk, RISKS, "plan.risk"),
+    risk: r.oneOf(root.risk, RISK_LEVELS, "plan.risk"),
+    humanReviewRequired: r.bool(root.humanReviewRequired, "plan.humanReviewRequired"),
     policyRule: r.str(root.policyRule, "plan.policyRule"),
     summary: r.str(root.summary, "plan.summary"),
     suspectedRootCause: r.str(root.suspectedRootCause, "plan.suspectedRootCause"),

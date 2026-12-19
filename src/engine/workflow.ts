@@ -10,17 +10,23 @@ import {
   toolStep
 } from "@future-agi/omega-core";
 import type { AgentWorkflow, AgentWorkflowStreamEventHandler, JsonObject, JsonValue, ToolDefinition } from "@future-agi/omega-core";
-import { StageError, describeError } from "./errors.ts";
+import { StageError, describeError, isRetryableInvestigatorFailure } from "./errors.ts";
 import { writeFileAtomic } from "./fs-util.ts";
-import { parseClassification, parseFailedCiRun, parseRepairPlan, parseVerification } from "./guards.ts";
+import { parseFailedCiRun, parseInvestigation, parseRepairPlan, parseVerification } from "./guards.ts";
+import { investigate } from "./investigator/investigator.ts";
+import { MAX_TIMEOUT_MS, type InvestigatorSettings } from "./investigator/model.ts";
 import { ExecutionLog, summarizeHistory } from "./log.ts";
-import { buildMorningReport, classifyFailure, loadFailure, planRepair, verifyPlan } from "./stages.ts";
+import { buildMorningReport, loadFailure, planRepair, verifyPlan } from "./stages.ts";
 import type { StageName } from "./types.ts";
 
 /** Test and demo hooks for simulating trouble inside a stage. They never change what a stage computes. */
 export type StageHooks = {
-  /** `kill` SIGKILLs this process inside the stage; `hang` blocks forever so another process can kill it. */
-  interrupt?: { stage: StageName; mode: "kill" | "hang" };
+  /**
+   * `kill` SIGKILLs this process inside the stage; `hang` blocks forever so another process can kill it.
+   * `point: "start"` (the default) fires before the stage's work, `"end"` after the work finished but before the
+   * stage's result reaches a checkpoint, so the work is lost.
+   */
+  interrupt?: { stage: StageName; mode: "kill" | "hang"; point?: "start" | "end" };
   /** Makes the stage throw `remaining` times (in this process only), then behave normally. */
   failDuring?: { stage: StageName; remaining: number };
 };
@@ -29,19 +35,28 @@ export type EngineContext = {
   runId: string;
   runDir: string;
   log: ExecutionLog;
+  investigator: InvestigatorSettings;
   hooks?: StageHooks;
   now?: () => Date;
 };
 
 export const WORKFLOW_ID = "redline-engine-spike";
 
-async function applyHooks(ctx: EngineContext, stage: StageName): Promise<void> {
+/** Omega runs a failed investigation again, with backoff, up to this many attempts in total. */
+export const INVESTIGATOR_MAX_ATTEMPTS = 3;
+// Fixed, and longer than any configurable investigator timeout: a checkpoint is only resumable by an identical graph, and the
+// investigator enforces its own, configurable, deadline well inside this one.
+const INVESTIGATOR_STEP_TIMEOUT_MS = MAX_TIMEOUT_MS + 30_000;
+
+async function applyInterrupt(ctx: EngineContext, stage: StageName, point: "start" | "end"): Promise<void> {
   const interrupt = ctx.hooks?.interrupt;
-  if (interrupt?.stage === stage) {
-    ctx.log.write(interrupt.mode === "kill" ? "interrupt.kill" : "interrupt.hang", { stage });
-    if (interrupt.mode === "kill") process.kill(process.pid, "SIGKILL");
-    await new Promise<never>(() => setInterval(() => undefined, 1_000));
-  }
+  if (interrupt?.stage !== stage || (interrupt.point ?? "start") !== point) return;
+  ctx.log.write(interrupt.mode === "kill" ? "interrupt.kill" : "interrupt.hang", { stage, point });
+  if (interrupt.mode === "kill") process.kill(process.pid, "SIGKILL");
+  await new Promise<never>(() => setInterval(() => undefined, 1_000));
+}
+
+function applyFailure(ctx: EngineContext, stage: StageName): void {
   const failure = ctx.hooks?.failDuring;
   if (failure?.stage === stage && failure.remaining > 0) {
     failure.remaining -= 1;
@@ -54,8 +69,10 @@ async function instrument<T extends JsonValue>(ctx: EngineContext, stage: StageN
   const startedAt = Date.now();
   ctx.log.write("stage.started", { stage });
   try {
-    await applyHooks(ctx, stage);
+    await applyInterrupt(ctx, stage, "start");
+    applyFailure(ctx, stage);
     const result = await work();
+    await applyInterrupt(ctx, stage, "end");
     ctx.log.write("stage.completed", { stage, durationMs: Date.now() - startedAt });
     return result;
   } catch (error) {
@@ -84,30 +101,32 @@ export function createStageTools(ctx: EngineContext): ToolDefinition[] {
       execute: ({ fixturePath }: { fixturePath: string }) => instrument(ctx, "load_failure", () => loadFailure(fixturePath))
     }),
     tool({
-      name: "classify_failure",
-      description: "Investigate the job log and classify the failure.",
+      name: "investigate_failure",
+      description: "Run the read-only Failure Investigator agent on the failed CI run and return its validated diagnosis.",
       inputSchema: schema({ failure: "object" }),
       execute: ({ failure }: { failure: JsonValue }) =>
-        instrument(ctx, "classify_failure", () => classifyFailure(parseFailedCiRun("classify_failure", failure)))
+        instrument(ctx, "investigate_failure", () =>
+          investigate(parseFailedCiRun("investigate_failure", failure), ctx.investigator, (event, data) => ctx.log.write(event, data))
+        )
     }),
     tool({
       name: "plan_repair",
       description: "Produce a structured, policy-checked repair plan.",
-      inputSchema: schema({ failure: "object", classification: "object" }),
-      execute: ({ failure, classification }: { failure: JsonValue; classification: JsonValue }) =>
+      inputSchema: schema({ failure: "object", investigation: "object" }),
+      execute: ({ failure, investigation }: { failure: JsonValue; investigation: JsonValue }) =>
         instrument(ctx, "plan_repair", () =>
-          planRepair(parseFailedCiRun("plan_repair", failure), parseClassification("plan_repair", classification))
+          planRepair(parseFailedCiRun("plan_repair", failure), parseInvestigation("plan_repair", investigation))
         )
     }),
     tool({
       name: "verify_plan",
       description: "Dry-run verification of the repair plan against the evidence and the trust boundary.",
-      inputSchema: schema({ failure: "object", classification: "object", plan: "object" }),
-      execute: ({ failure, classification, plan }: { failure: JsonValue; classification: JsonValue; plan: JsonValue }) =>
+      inputSchema: schema({ failure: "object", investigation: "object", plan: "object" }),
+      execute: ({ failure, investigation, plan }: { failure: JsonValue; investigation: JsonValue; plan: JsonValue }) =>
         instrument(ctx, "verify_plan", () =>
           verifyPlan(
             parseFailedCiRun("verify_plan", failure),
-            parseClassification("verify_plan", classification),
+            parseInvestigation("verify_plan", investigation),
             parseRepairPlan("verify_plan", plan)
           )
         )
@@ -115,15 +134,15 @@ export function createStageTools(ctx: EngineContext): ToolDefinition[] {
     tool({
       name: "write_morning_report",
       description: "Write the morning handover report. Rewriting it is idempotent.",
-      inputSchema: schema({ failure: "object", classification: "object", plan: "object", verification: "object" }),
-      execute: (input: { failure: JsonValue; classification: JsonValue; plan: JsonValue; verification: JsonValue }) =>
+      inputSchema: schema({ failure: "object", investigation: "object", plan: "object", verification: "object" }),
+      execute: (input: { failure: JsonValue; investigation: JsonValue; plan: JsonValue; verification: JsonValue }) =>
         instrument(ctx, "write_morning_report", () => {
           const stage = "write_morning_report";
           const markdownPath = join(ctx.runDir, "morning-report.md");
           const report = buildMorningReport({
             runId: ctx.runId,
             failure: parseFailedCiRun(stage, input.failure),
-            classification: parseClassification(stage, input.classification),
+            investigation: parseInvestigation(stage, input.investigation),
             plan: parseRepairPlan(stage, input.plan),
             verification: parseVerification(stage, input.verification),
             history: summarizeHistory(ctx.log.read()),
@@ -143,31 +162,36 @@ export function buildWorkflow(): AgentWorkflow {
   return defineWorkflow({
     id: WORKFLOW_ID,
     name: "Redline engine spike",
-    description: "Load a failed CI run, classify it, plan a repair, verify the plan and write a morning report.",
+    description: "Load a failed CI run, investigate it with an Omega agent, plan a repair, verify the plan and write a morning report.",
     steps: [
       inputStep(),
-      // The only stage with a retry: reading a file can fail transiently. Validation errors are deterministic and fail on both attempts.
+      // Reading a file can fail transiently. Validation errors are deterministic and fail on both attempts.
       toolStep("load_failure", "load_failure", {
         arguments: { fixturePath: "{{input.fixturePath}}" },
         retry: { maxAttempts: 2, backoffMs: 25 }
       }),
-      toolStep("classify_failure", "classify_failure", {
-        arguments: { failure: "{{nodes.load_failure.content}}" }
+      // The Failure Investigator. A provider error, timeout, malformed reply or unsupported diagnosis fails the attempt, and
+      // Omega asks again with backoff. A missing model or key is not retried. A reply that never validates leaves a failed
+      // checkpoint and no diagnosis, so a resume asks the model again rather than reusing a bad answer.
+      toolStep("investigate_failure", "investigate_failure", {
+        arguments: { failure: "{{nodes.load_failure.content}}" },
+        retry: { maxAttempts: INVESTIGATOR_MAX_ATTEMPTS, backoffMs: 250, backoffFactor: 2, jitter: false, retryOn: isRetryableInvestigatorFailure },
+        config: { timeoutMs: INVESTIGATOR_STEP_TIMEOUT_MS }
       }),
       toolStep("plan_repair", "plan_repair", {
-        arguments: { failure: "{{nodes.load_failure.content}}", classification: "{{nodes.classify_failure.content}}" }
+        arguments: { failure: "{{nodes.load_failure.content}}", investigation: "{{nodes.investigate_failure.content}}" }
       }),
       toolStep("verify_plan", "verify_plan", {
         arguments: {
           failure: "{{nodes.load_failure.content}}",
-          classification: "{{nodes.classify_failure.content}}",
+          investigation: "{{nodes.investigate_failure.content}}",
           plan: "{{nodes.plan_repair.content}}"
         }
       }),
       toolStep("write_morning_report", "write_morning_report", {
         arguments: {
           failure: "{{nodes.load_failure.content}}",
-          classification: "{{nodes.classify_failure.content}}",
+          investigation: "{{nodes.investigate_failure.content}}",
           plan: "{{nodes.plan_repair.content}}",
           verification: "{{nodes.verify_plan.content}}"
         }
