@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "source": "sample-fixture (fictional; not fetched from GitHub)",
+  "repository": "example-org/widget-shop",
+  "pullRequest": {
+    "number": 42,
+    "title": "Add bulk discount to cart totals",
+    "headSha": "9f2c1e7a4b3d58a0c6e1f2d3b4a59687c0d1e2f3",
+    "author": "example-dev",
+    "url": "https://github.com/example-org/widget-shop/pull/42"
+  },
+  "workflow": {
+    "name": "CI",
+    "runId": 1234567890,
+    "runUrl": "https://github.com/example-org/widget-shop/actions/runs/1234567890",
+    "attempt": 1,
+    "conclusion": "failure"
+  },
+  "failedJob": {
+    "name": "build",
+    "failedStep": "Type check",
+    "command": "npm run typecheck",
+    "log": [
+      "##[group]Run npm run typecheck",
+      "> widget-shop@2.4.0 typecheck",
+      "> tsc --noEmit",
+      "src/cart/total.ts(17,32): error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.",
+      "src/cart/total.ts(24,5): error TS2322: Type 'undefined' is not assignable to type 'number'.",
+      "Found 2 errors in the same file, starting at: src/cart/total.ts:17",
+      "##[error]Process completed with exit code 2."
+    ]
+  },
+  "changedFiles": [
+    "src/cart/total.ts",
+    "src/cart/format.ts",
+    "tests/cart/total.test.ts"
+  ]
+}
