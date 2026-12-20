@@ -3,15 +3,22 @@ import {
   ACTION_TYPES,
   CATEGORIES,
   RISK_LEVELS,
+  type ChangedFilesSource,
   type Evidence,
   type FailedCiRun,
+  type FailureInput,
+  type FailureSource,
   type Investigation,
   type PlanAction,
+  type PullRequestInfo,
   type RepairPlan,
   type VerificationResult
 } from "./types.ts";
 
 const ACTIONS: readonly PlanAction[] = ["attempt_fix", "report_only", "escalate"];
+const CHANGED_FILES_SOURCES: readonly ChangedFilesSource[] = ["pull_request", "commit", "unavailable"];
+/** owner/repository as GitHub allows it; also keeps a value from ever shaping a URL path. */
+export const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 
 type Obj = Record<string, unknown>;
 
@@ -66,6 +73,20 @@ class Reader {
     return value as string[];
   }
 
+  nullableStr(value: unknown, path: string): string | null {
+    return value === null ? null : this.str(value, path);
+  }
+
+  nullableNum(value: unknown, path: string): number | null {
+    return value === null ? null : this.num(value, path);
+  }
+
+  count(value: unknown, path: string): number {
+    const n = this.num(value, path);
+    if (!Number.isInteger(n) || n < 0) this.bad(path, "a non-negative integer");
+    return n;
+  }
+
   evidence(value: unknown, path: string): Evidence[] {
     if (!Array.isArray(value)) this.bad(path, "an array of evidence entries");
     return value.map((entry, index) => {
@@ -75,40 +96,103 @@ class Reader {
   }
 }
 
-/** Validates a failed-CI payload. `code` says whether it came from a fixture file or from an upstream stage. */
+function readPullRequest(r: Reader, value: unknown, path: string): PullRequestInfo {
+  const pr = r.obj(value, path);
+  return {
+    number: r.num(pr.number, `${path}.number`),
+    title: r.str(pr.title, `${path}.title`),
+    headSha: r.str(pr.headSha, `${path}.headSha`),
+    author: r.str(pr.author, `${path}.author`),
+    url: r.str(pr.url, `${path}.url`)
+  };
+}
+
+function readSource(r: Reader, value: unknown): FailureSource {
+  const source = r.obj(value, "failure.source");
+  if (source.kind === "github-api") {
+    return { kind: "github-api", apiUrl: r.str(source.apiUrl, "failure.source.apiUrl"), fetchedAt: r.str(source.fetchedAt, "failure.source.fetchedAt") };
+  }
+  if (source.kind === "fixture") return { kind: "fixture", description: r.str(source.description, "failure.source.description") };
+  return r.bad("failure.source.kind", "fixture or github-api");
+}
+
+/**
+ * Validates a failed-CI payload. `code` says whether it came from a fixture file or from an upstream stage.
+ * Schema 1 (the original sample fixture, and checkpoints written before GitHub support) is upgraded to schema 2:
+ * it always described a fixture, with a pull request and a known step and command.
+ */
 export function parseFailedCiRun(stage: string, value: unknown, code: StageErrorCode = "INVALID_STAGE_INPUT"): FailedCiRun {
   const r = new Reader(stage, code);
   const root = r.obj(value, "failure");
-  if (root.schemaVersion !== 1) r.bad("failure.schemaVersion", "1");
-  const pr = r.obj(root.pullRequest, "failure.pullRequest");
   const wf = r.obj(root.workflow, "failure.workflow");
   const job = r.obj(root.failedJob, "failure.failedJob");
+  const workflow = {
+    name: r.str(wf.name, "failure.workflow.name"),
+    runId: r.num(wf.runId, "failure.workflow.runId"),
+    runUrl: r.str(wf.runUrl, "failure.workflow.runUrl"),
+    attempt: r.num(wf.attempt, "failure.workflow.attempt"),
+    conclusion: r.str(wf.conclusion, "failure.workflow.conclusion")
+  };
+
+  if (root.schemaVersion === 1) {
+    const pullRequest = readPullRequest(r, root.pullRequest, "failure.pullRequest");
+    return {
+      schemaVersion: 2,
+      source: { kind: "fixture", description: r.str(root.source, "failure.source") },
+      repository: r.str(root.repository, "failure.repository"),
+      commit: { sha: pullRequest.headSha, branch: null },
+      pullRequest,
+      workflow: { ...workflow, event: null },
+      failedJob: {
+        id: null,
+        name: r.str(job.name, "failure.failedJob.name"),
+        failedStep: r.str(job.failedStep, "failure.failedJob.failedStep"),
+        command: r.str(job.command, "failure.failedJob.command"),
+        otherFailedJobs: [],
+        logLinesNotRetained: 0,
+        log: r.strings(job.log, "failure.failedJob.log", false)
+      },
+      changedFiles: r.strings(root.changedFiles, "failure.changedFiles"),
+      changedFilesSource: "pull_request"
+    };
+  }
+  if (root.schemaVersion !== 2) r.bad("failure.schemaVersion", "1 or 2");
+
+  const commit = r.obj(root.commit, "failure.commit");
   return {
-    schemaVersion: 1,
-    source: r.str(root.source, "failure.source"),
+    schemaVersion: 2,
+    source: readSource(r, root.source),
     repository: r.str(root.repository, "failure.repository"),
-    pullRequest: {
-      number: r.num(pr.number, "failure.pullRequest.number"),
-      title: r.str(pr.title, "failure.pullRequest.title"),
-      headSha: r.str(pr.headSha, "failure.pullRequest.headSha"),
-      author: r.str(pr.author, "failure.pullRequest.author"),
-      url: r.str(pr.url, "failure.pullRequest.url")
-    },
-    workflow: {
-      name: r.str(wf.name, "failure.workflow.name"),
-      runId: r.num(wf.runId, "failure.workflow.runId"),
-      runUrl: r.str(wf.runUrl, "failure.workflow.runUrl"),
-      attempt: r.num(wf.attempt, "failure.workflow.attempt"),
-      conclusion: r.str(wf.conclusion, "failure.workflow.conclusion")
-    },
+    commit: { sha: r.str(commit.sha, "failure.commit.sha"), branch: r.nullableStr(commit.branch, "failure.commit.branch") },
+    pullRequest: root.pullRequest === null ? null : readPullRequest(r, root.pullRequest, "failure.pullRequest"),
+    workflow: { ...workflow, event: r.nullableStr(wf.event, "failure.workflow.event") },
     failedJob: {
+      id: r.nullableNum(job.id, "failure.failedJob.id"),
       name: r.str(job.name, "failure.failedJob.name"),
-      failedStep: r.str(job.failedStep, "failure.failedJob.failedStep"),
-      command: r.str(job.command, "failure.failedJob.command"),
+      failedStep: r.nullableStr(job.failedStep, "failure.failedJob.failedStep"),
+      command: r.nullableStr(job.command, "failure.failedJob.command"),
+      otherFailedJobs: r.strings(job.otherFailedJobs, "failure.failedJob.otherFailedJobs"),
+      logLinesNotRetained: r.count(job.logLinesNotRetained, "failure.failedJob.logLinesNotRetained"),
       log: r.strings(job.log, "failure.failedJob.log", false)
     },
-    changedFiles: r.strings(root.changedFiles, "failure.changedFiles")
+    changedFiles: r.strings(root.changedFiles, "failure.changedFiles"),
+    changedFilesSource: r.oneOf(root.changedFilesSource, CHANGED_FILES_SOURCES, "failure.changedFilesSource")
   };
+}
+
+/** Validates what the `load_failure` stage was asked to load (workflow input, which is also stored in checkpoints). */
+export function parseFailureInput(stage: string, value: unknown): FailureInput {
+  const r = new Reader(stage, "INVALID_STAGE_INPUT");
+  const root = r.obj(value, "source");
+  if (root.kind === "fixture") return { kind: "fixture", fixturePath: r.str(root.fixturePath, "source.fixturePath") };
+  if (root.kind !== "github") return r.bad("source.kind", "fixture or github");
+  const repository = r.str(root.repository, "source.repository");
+  if (!REPOSITORY_PATTERN.test(repository)) r.bad("source.repository", "an owner/repository name");
+  const runId = r.num(root.runId, "source.runId");
+  const attempt = r.num(root.attempt, "source.attempt");
+  if (!Number.isSafeInteger(runId) || runId <= 0) r.bad("source.runId", "a positive integer");
+  if (!Number.isSafeInteger(attempt) || attempt <= 0) r.bad("source.attempt", "a positive integer");
+  return { kind: "github", repository, runId, attempt };
 }
 
 export function parseInvestigation(stage: string, value: unknown): Investigation {

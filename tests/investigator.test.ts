@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { chatCompletionsModel } from "@future-agi/omega-core";
-import { startFakeOpenAIServer } from "@future-agi/omega-core/testing";
+import { markTestFetch, startFakeOpenAIServer } from "@future-agi/omega-core/testing";
 import { ConfigurationError, isRetryableInvestigatorFailure } from "../src/engine/errors.ts";
 import { investigate } from "../src/engine/investigator/investigator.ts";
 import { MAX_LOG_LINES, presentLog } from "../src/engine/investigator/log-view.ts";
-import { MODEL_ENV, loadModelScript, resolveInvestigatorSettings } from "../src/engine/investigator/model.ts";
-import { DATA_END } from "../src/engine/investigator/prompt.ts";
+import { MODEL_ENV, OLLAMA_CONTEXT_ENV, OLLAMA_HOST_ENV, OLLAMA_PREDICT_ENV, OLLAMA_TEMPERATURE_ENV, OLLAMA_THINK_ENV, loadModelScript, resolveInvestigatorSettings } from "../src/engine/investigator/model.ts";
+import { DATA_END, INVESTIGATION_SCHEMA } from "../src/engine/investigator/prompt.ts";
 import { planRepair } from "../src/engine/stages.ts";
 import type { FailedCiRun } from "../src/engine/types.ts";
 import {
@@ -475,9 +475,140 @@ describe("investigator model configuration", () => {
   });
 
   it("prefers a model script over a model id", async () => {
-    const settings = await resolveInvestigatorSettings({ model: "openai:gpt-4o-mini", modelScript: sampleScript, env: {} });
+    const settings = await resolveInvestigatorSettings({ model: "ollama:qwen3:4b", modelScript: sampleScript, env: { [OLLAMA_HOST_ENV]: "not a url" } });
     assert.equal(settings.model.kind, "scripted");
     assert.match(settings.model.label, /^scripted-replay:investigator-type-check\.json$/);
+  });
+
+  it("rejects malformed or non-root Ollama hosts without affecting other providers", async () => {
+    for (const host of ["not a url", "ftp://localhost", "http://localhost:11434/v1", "http://user:pass@localhost:11434", "http://localhost:11434?x=1"]) {
+      await assert.rejects(resolveInvestigatorSettings({ model: "ollama:qwen3:4b", env: { [OLLAMA_HOST_ENV]: host } }), ConfigurationError);
+    }
+    const settings = await resolveInvestigatorSettings({ model: "openai:gpt-4o-mini", env: { [OLLAMA_HOST_ENV]: "not a url" } });
+    assert.equal(settings.model.label, "openai:gpt-4o-mini");
+  });
+
+  it("rejects invalid Ollama generation settings without affecting other providers or scripts", async () => {
+    for (const [name, value] of [[OLLAMA_CONTEXT_ENV, "512"], [OLLAMA_CONTEXT_ENV, "2.5"], [OLLAMA_PREDICT_ENV, "-1"], [OLLAMA_PREDICT_ENV, "5000"], [OLLAMA_TEMPERATURE_ENV, "NaN"], [OLLAMA_TEMPERATURE_ENV, "2.1"], [OLLAMA_THINK_ENV, "maybe"]]) {
+      assert.ok(name && value);
+      await assert.rejects(resolveInvestigatorSettings({ model: "ollama:qwen3:4b", env: { [name]: value } }), ConfigurationError);
+    }
+    await resolveInvestigatorSettings({ model: "openai:gpt-4o-mini", env: { [OLLAMA_THINK_ENV]: "invalid" } });
+    await resolveInvestigatorSettings({ modelScript: sampleScript, env: { [OLLAMA_CONTEXT_ENV]: "invalid" } });
+  });
+
+  it("uses the native Ollama provider with the default or configured host and the existing schema", async () => {
+    const originalFetch = globalThis.fetch;
+    const requests: { url: string; body: Record<string, unknown>; authorization: string | null }[] = [];
+    globalThis.fetch = markTestFetch(async (input, init) => {
+      assert.ok(init && typeof init.body === "string");
+      requests.push({
+        url: String(input),
+        body: JSON.parse(init.body),
+        authorization: new Headers(init.headers).get("authorization")
+      });
+      return Response.json({ model: "qwen3:4b", message: { role: "assistant", content: reply() }, done: true, prompt_eval_count: 70, eval_count: 30 });
+    });
+    try {
+      for (const host of [undefined, "http://127.0.0.1:12345"]) {
+        const settings = await resolveInvestigatorSettings({
+          env: {
+            [MODEL_ENV]: "ollama:qwen3:4b", [OLLAMA_HOST_ENV]: host,
+            ...(host ? { [OLLAMA_CONTEXT_ENV]: "4096", [OLLAMA_PREDICT_ENV]: "512", [OLLAMA_TEMPERATURE_ENV]: "0.5", [OLLAMA_THINK_ENV]: "true" } : {})
+          }
+        });
+        const events: string[] = [];
+        const result = await investigate(sampleFailure, settings, (event) => events.push(event));
+        assert.equal(result.category, "type_check");
+        assert.equal(result.provenance.provider, "ollama:qwen3:4b");
+        assert.equal(result.provenance.totalTokens, 100);
+        assert.ok(events.indexOf("investigator.started") < events.indexOf("investigator.model_request"));
+        assert.ok(events.indexOf("investigator.model_request") < events.indexOf("investigator.model_response"));
+      }
+      assert.deepEqual(requests.map((request) => request.url), [
+        "http://localhost:11434/api/chat",
+        "http://127.0.0.1:12345/api/chat"
+      ]);
+      for (const request of requests) {
+        assert.equal(request.body.model, "qwen3:4b");
+        assert.equal(request.body.stream, true);
+        assert.deepEqual(request.body.format, INVESTIGATION_SCHEMA);
+        assert.equal(request.body.tools, undefined);
+        assert.equal(request.authorization, null);
+      }
+      assert.equal(requests[0]?.body.think, false);
+      assert.deepEqual(requests[0]?.body.options, { num_predict: 1024, temperature: 0.1, num_ctx: 8192 });
+      assert.equal(requests[1]?.body.think, true);
+      assert.deepEqual(requests[1]?.body.options, { num_predict: 512, temperature: 0.5, num_ctx: 4096 });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("aborts an in-flight Ollama request when the investigation deadline expires", async () => {
+    const originalFetch = globalThis.fetch;
+    let aborted = false;
+    globalThis.fetch = markTestFetch(async (_input, init) => new Promise<Response>((_resolve, reject) => {
+      assert.ok(init?.signal);
+      init.signal.addEventListener("abort", () => {
+        aborted = true;
+        reject(new Error("aborted"));
+      }, { once: true });
+    }));
+    try {
+      const settings = await resolveInvestigatorSettings({ model: "ollama:qwen3:4b", timeoutMs: 150, env: {} });
+      const events: string[] = [];
+      await expectFailure(investigate(sampleFailure, settings, (event) => events.push(event)), "INVESTIGATOR_TIMEOUT");
+      assert.equal(aborted, true);
+      assert.ok(events.includes("investigator.model_request"));
+      assert.ok(events.includes("investigator.timeout"));
+      assert.equal(events.includes("investigator.model_response"), false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("preserves Omega's transient HTTP retries and its retry opt-out", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalRetry = process.env.OMEGA_MODEL_RETRY;
+    delete process.env.OMEGA_MODEL_RETRY;
+    let calls = 0;
+    globalThis.fetch = markTestFetch(async () => {
+      calls += 1;
+      if (calls === 1) return Response.json({ error: "busy" }, { status: 503, headers: { "Retry-After": "0" } });
+      return Response.json({ message: { role: "assistant", content: reply() }, done: true });
+    });
+    try {
+      const settings = await resolveInvestigatorSettings({ model: "ollama:qwen3:4b", env: {} });
+      assert.equal((await investigate(sampleFailure, settings, noLog)).category, "type_check");
+      assert.equal(calls, 2);
+      calls = 0;
+      process.env.OMEGA_MODEL_RETRY = "off";
+      const noRetry = await resolveInvestigatorSettings({ model: "ollama:qwen3:4b", env: { OMEGA_MODEL_RETRY: "off" } });
+      await expectFailure(investigate(sampleFailure, noRetry, noLog), "INVESTIGATOR_PROVIDER_ERROR", /503/);
+      assert.equal(calls, 1);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalRetry === undefined) delete process.env.OMEGA_MODEL_RETRY;
+      else process.env.OMEGA_MODEL_RETRY = originalRetry;
+    }
+  });
+
+  it("surfaces Ollama missing-model and connection failures as retryable provider errors", async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      for (const failure of ["missing", "offline"]) {
+        globalThis.fetch = markTestFetch(async () => {
+          if (failure === "offline") throw new Error("Ollama connection refused");
+          return Response.json({ error: "model not found" }, { status: 404 });
+        });
+        const settings = await resolveInvestigatorSettings({ model: "ollama:qwen3:4b", env: {} });
+        const error = await expectFailure(investigate(sampleFailure, settings, noLog), "INVESTIGATOR_PROVIDER_ERROR", failure === "offline" ? /connection refused/ : /404/);
+        assert.equal(isRetryableInvestigatorFailure(new Error(error.message)), true);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it("loads every script turn form and rejects bad scripts", async () => {

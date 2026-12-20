@@ -22,15 +22,40 @@ export type ReportOutcome = "fix_plan_verified" | "no_code_change" | "escalated"
 // Stage payloads are `type` aliases (not interfaces) so they stay assignable to Omega's JSON types.
 export type Evidence = { line: number; text: string };
 
+/** Where a failure came from. A fixture is fictional sample data; `github-api` is real data fetched read-only from GitHub. */
+export type FailureSource = { kind: "fixture"; description: string } | { kind: "github-api"; apiUrl: string; fetchedAt: string };
+
+export type PullRequestInfo = { number: number; title: string; headSha: string; author: string; url: string };
+
+/** How `changedFiles` was obtained. `unavailable` means it is empty because GitHub gave no usable answer. */
+export type ChangedFilesSource = "pull_request" | "commit" | "unavailable";
+
+/** The normalized failure every stage after `load_failure` consumes. Fields GitHub may not provide are nullable, never invented. */
 export type FailedCiRun = {
-  schemaVersion: 1;
-  source: string;
+  schemaVersion: 2;
+  source: FailureSource;
   repository: string;
-  pullRequest: { number: number; title: string; headSha: string; author: string; url: string };
-  workflow: { name: string; runId: number; runUrl: string; attempt: number; conclusion: string };
-  failedJob: { name: string; failedStep: string; command: string; log: string[] };
+  commit: { sha: string; branch: string | null };
+  pullRequest: PullRequestInfo | null;
+  workflow: { name: string; runId: number; runUrl: string; attempt: number; conclusion: string; event: string | null };
+  failedJob: {
+    id: number | null;
+    name: string;
+    failedStep: string | null;
+    command: string | null;
+    otherFailedJobs: string[];
+    /** Earlier log lines dropped to bound the stored size; `log` keeps the tail. Line numbers count from the first kept line. */
+    logLinesNotRetained: number;
+    log: string[];
+  };
   changedFiles: string[];
+  changedFilesSource: ChangedFilesSource;
 };
+
+/** What the `load_failure` stage is asked to load. A GitHub reference carries no credentials: the client comes from the run context. */
+export type FailureInput =
+  | { kind: "fixture"; fixturePath: string }
+  | { kind: "github"; repository: string; runId: number; attempt: number };
 
 export type InvestigationProvenance = {
   agent: "failure-investigator";

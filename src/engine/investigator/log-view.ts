@@ -4,6 +4,7 @@ import type { Evidence, FailedCiRun } from "../types.ts";
 export const MAX_LOG_LINES = 400;
 export const MAX_LINE_CHARS = 400;
 const MAX_CHANGED_FILES = 200;
+const MAX_OTHER_JOBS = 10;
 const MAX_TEXT_FIELD = 200;
 
 export type PresentedLine = { line: number; text: string };
@@ -68,20 +69,31 @@ export function buildUntrustedDocument(failure: FailedCiRun): string {
   const presented = presentLog(failure.failedJob.log);
   const document = {
     repository: clip(failure.repository, MAX_TEXT_FIELD),
-    pullRequest: {
-      number: failure.pullRequest.number,
-      title: clip(failure.pullRequest.title, MAX_TEXT_FIELD),
-      author: clip(failure.pullRequest.author, MAX_TEXT_FIELD)
+    pullRequest:
+      failure.pullRequest === null
+        ? null
+        : {
+            number: failure.pullRequest.number,
+            title: clip(failure.pullRequest.title, MAX_TEXT_FIELD),
+            author: clip(failure.pullRequest.author, MAX_TEXT_FIELD)
+          },
+    workflow: {
+      name: clip(failure.workflow.name, MAX_TEXT_FIELD),
+      attempt: failure.workflow.attempt,
+      conclusion: failure.workflow.conclusion,
+      event: failure.workflow.event === null ? null : clip(failure.workflow.event, MAX_TEXT_FIELD)
     },
-    workflow: { name: clip(failure.workflow.name, MAX_TEXT_FIELD), attempt: failure.workflow.attempt, conclusion: failure.workflow.conclusion },
     failedJob: {
       name: clip(failure.failedJob.name, MAX_TEXT_FIELD),
-      failedStep: clip(failure.failedJob.failedStep, MAX_TEXT_FIELD),
-      command: clip(failure.failedJob.command, MAX_TEXT_FIELD),
+      failedStep: failure.failedJob.failedStep === null ? null : clip(failure.failedJob.failedStep, MAX_TEXT_FIELD),
+      command: failure.failedJob.command === null ? null : clip(failure.failedJob.command, MAX_TEXT_FIELD),
+      otherFailedJobs: failure.failedJob.otherFailedJobs.slice(0, MAX_OTHER_JOBS).map((name) => clip(name, MAX_TEXT_FIELD)),
+      logLinesNotRetainedBeforeStart: failure.failedJob.logLinesNotRetained,
       logLinesOmittedBeforeFirstShown: presented.omittedBefore,
       log: presented.lines
     },
-    filesChangedByPullRequest: failure.changedFiles.slice(0, MAX_CHANGED_FILES).map((file) => clip(file, MAX_TEXT_FIELD))
+    filesChangedByPullRequest: failure.changedFiles.slice(0, MAX_CHANGED_FILES).map((file) => clip(file, MAX_TEXT_FIELD)),
+    filesChangedSource: failure.changedFilesSource
   };
   // JSON escaping keeps log text from breaking out of its string; escaping "<" also keeps it from imitating the markers.
   return JSON.stringify(document, null, 1).replaceAll("<", "\\u003c");

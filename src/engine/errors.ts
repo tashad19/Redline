@@ -7,6 +7,26 @@ export type InvestigatorErrorCode =
   | "INVESTIGATOR_INVALID_EVIDENCE"
   | "INVESTIGATOR_UNEXPECTED_TOOL_CALL";
 
+/** Codes of the GitHub REST client and the ingestion that builds a failure from it. */
+export const GITHUB_ERROR_CODES = [
+  "GITHUB_NOT_CONFIGURED",
+  "GITHUB_UNAUTHORIZED",
+  "GITHUB_FORBIDDEN",
+  "GITHUB_NOT_FOUND",
+  "GITHUB_GONE",
+  "GITHUB_RATE_LIMITED",
+  "GITHUB_SERVER_ERROR",
+  "GITHUB_NETWORK_ERROR",
+  "GITHUB_TIMEOUT",
+  "GITHUB_BAD_RESPONSE",
+  "GITHUB_REQUEST_REJECTED",
+  "GITHUB_LOG_TOO_LARGE",
+  "GITHUB_RUN_NOT_FAILED",
+  "GITHUB_NO_FAILED_JOB",
+  "GITHUB_LOGS_UNAVAILABLE"
+] as const;
+export type GitHubErrorCode = (typeof GITHUB_ERROR_CODES)[number];
+
 export type StageErrorCode =
   | "FIXTURE_NOT_FOUND"
   | "FIXTURE_UNREADABLE"
@@ -14,6 +34,7 @@ export type StageErrorCode =
   | "FIXTURE_INVALID_SCHEMA"
   | "INVALID_STAGE_INPUT"
   | "INJECTED_FAILURE"
+  | GitHubErrorCode
   | InvestigatorErrorCode;
 
 /** A stage failed for a reason Redline understands; the code is logged in execution.log.jsonl. */
@@ -44,6 +65,43 @@ export function investigatorError(code: InvestigatorErrorCode, detail: string): 
 export function isRetryableInvestigatorFailure(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return !message.includes("INVESTIGATOR_NOT_CONFIGURED");
+}
+
+/** A GitHub ingestion failure of the `load_failure` stage. The code is also in the message because Omega's `retryOn` sees only that. */
+export function githubStageError(code: GitHubErrorCode, detail: string): StageError {
+  const text = detail.length > MAX_ERROR_TEXT ? `${detail.slice(0, MAX_ERROR_TEXT)}…` : detail;
+  return new StageError("load_failure", code, `${code}: ${text}`);
+}
+
+/**
+ * These cannot be fixed by asking GitHub again, so the stage is not retried: a bad or under-privileged token, a missing
+ * repository, or a run that has nothing to investigate.
+ */
+const PERMANENT_INGEST_CODES: readonly GitHubErrorCode[] = [
+  "GITHUB_NOT_CONFIGURED",
+  "GITHUB_UNAUTHORIZED",
+  "GITHUB_FORBIDDEN",
+  "GITHUB_NOT_FOUND",
+  "GITHUB_RUN_NOT_FAILED",
+  "GITHUB_NO_FAILED_JOB",
+  "GITHUB_LOGS_UNAVAILABLE",
+  "GITHUB_LOG_TOO_LARGE"
+];
+
+/** Failures that mean this exact workflow run can never be investigated (not an outage or a setup problem). */
+const UNINVESTIGABLE_CODES: readonly GitHubErrorCode[] = ["GITHUB_RUN_NOT_FAILED", "GITHUB_NO_FAILED_JOB", "GITHUB_LOGS_UNAVAILABLE", "GITHUB_LOG_TOO_LARGE"];
+
+function codeIn(message: string, codes: readonly GitHubErrorCode[]): GitHubErrorCode | undefined {
+  return codes.find((code) => new RegExp(`\\b${code}\\b`).test(message));
+}
+
+export function isRetryableIngestFailure(error: unknown): boolean {
+  return codeIn(error instanceof Error ? error.message : String(error), PERMANENT_INGEST_CODES) === undefined;
+}
+
+/** The code when a failed run's error says it can never be investigated, otherwise `undefined`. */
+export function uninvestigableCode(message: string): GitHubErrorCode | undefined {
+  return codeIn(message, UNINVESTIGABLE_CODES);
 }
 
 /** The investigator model is not set up. Raised before any workflow work starts, and reported as a usage error. */

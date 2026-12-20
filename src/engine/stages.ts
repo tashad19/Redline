@@ -32,7 +32,12 @@ export function loadFailure(fixturePath: string): FailedCiRun {
   } catch (error) {
     throw new StageError(stage, "FIXTURE_INVALID_JSON", `fixture is not valid JSON: ${(error as Error).message}`);
   }
-  return parseFailedCiRun(stage, parsed, "FIXTURE_INVALID_SCHEMA");
+  const failure = parseFailedCiRun(stage, parsed, "FIXTURE_INVALID_SCHEMA");
+  // Only the GitHub ingestion may produce real-data failures; a file must not be able to pass itself off as one.
+  if (failure.source.kind !== "fixture") {
+    throw new StageError(stage, "FIXTURE_INVALID_SCHEMA", 'a fixture file must have source.kind "fixture"; only the GitHub ingestion produces "github-api" failures');
+  }
+  return failure;
 }
 
 const PROTECTED_PATHS: readonly RegExp[] = [
@@ -256,6 +261,54 @@ function fence(lines: readonly string[]): string {
   return ["```text", ...lines.map((line) => line.replaceAll("```", "'''")), "```"].join("\n");
 }
 
+/** Untrusted text (PR titles, job names, branches) placed in a Markdown line: one line, with link and HTML syntax neutralised. */
+function inline(text: string): string {
+  return text
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/[\\`[\]<>]/g, (char) => `\\${char}`)
+    .trim();
+}
+
+/** A URL from GitHub is only linked when it is plain http(s); anything else is shown as text. */
+function link(label: string, url: string): string {
+  return /^https?:\/\/[^\s()<>]+$/.test(url) ? `[${label}](${url})` : label;
+}
+
+function describeSource(failure: FailedCiRun): string {
+  const { source } = failure;
+  if (source.kind === "fixture") {
+    return `> Engine spike: the incident below is **${inline(source.description)}**. No GitHub API calls, Tirion changes or SonarQube analysis were made.`;
+  }
+  return (
+    `> Source: **real GitHub API data** for \`${failure.repository}\` run ${failure.workflow.runId} (attempt ${failure.workflow.attempt}), fetched read-only at ${source.fetchedAt}. ` +
+    "Nothing was written to GitHub. No Tirion changes or SonarQube analysis were made."
+  );
+}
+
+function describeIncident(failure: FailedCiRun): string[] {
+  const { pullRequest: pr, workflow, failedJob } = failure;
+  const where = failure.commit.branch === null ? "" : ` on \`${inline(failure.commit.branch)}\``;
+  const step = failedJob.failedStep === null ? "step not reported by GitHub" : `step "${inline(failedJob.failedStep)}"`;
+  const command = failedJob.command === null ? "" : ` (\`${inline(failedJob.command)}\`)`;
+  const changed =
+    failure.changedFilesSource === "unavailable"
+      ? "not available from GitHub (so no fix can be scoped)"
+      : `${failure.changedFiles.length} (from the ${failure.changedFilesSource === "pull_request" ? "pull request" : "commit"})`;
+  return [
+    `- Repository: ${failure.repository}`,
+    `- Commit: \`${failure.commit.sha}\`${where}${workflow.event === null ? "" : ` · event: ${inline(workflow.event)}`}`,
+    pr === null
+      ? "- Pull request: none associated with this run"
+      : `- Pull request: ${link(`#${pr.number} ${inline(pr.title)}`, pr.url)} by ${inline(pr.author)}`,
+    `- Workflow: ${link(`${inline(workflow.name)} / ${inline(failedJob.name)}`, workflow.runUrl)}, attempt ${workflow.attempt}, ${step}${command}`,
+    ...(failedJob.otherFailedJobs.length > 0
+      ? [`- Other failed jobs (not investigated): ${failedJob.otherFailedJobs.map((name) => inline(name)).join(", ")}`]
+      : []),
+    ...(failedJob.logLinesNotRetained > 0 ? [`- Log: the last ${failedJob.log.length} lines are kept; ${failedJob.logLinesNotRetained} earlier lines were not retained`] : []),
+    `- Changed files: ${changed}`
+  ];
+}
+
 function outcomeOf(plan: RepairPlan, verification: VerificationResult): ReportOutcome {
   if (verification.status === "failed") return "verification_failed";
   if (plan.action === "attempt_fix") return "fix_plan_verified";
@@ -294,7 +347,6 @@ export function buildMorningReport(input: {
 }): MorningReport {
   const { runId, failure, investigation, plan, verification, history, markdownPath, now } = input;
   const outcome = outcomeOf(plan, verification);
-  const pr = failure.pullRequest;
   const counts = {
     failuresInvestigated: 1,
     plansVerified: outcome === "fix_plan_verified" ? 1 : 0,
@@ -306,7 +358,7 @@ export function buildMorningReport(input: {
     "",
     `Run \`${runId}\` · generated ${now.toISOString()}`,
     "",
-    `> Engine spike: the incident below is **${failure.source}**. No GitHub API calls, Tirion changes or SonarQube analysis were made.`,
+    describeSource(failure),
     "",
     `**${HEADLINES[outcome]}**`,
     "",
@@ -316,9 +368,7 @@ export function buildMorningReport(input: {
     "",
     "## Incident",
     "",
-    `- Repository: ${failure.repository}`,
-    `- Pull request: [#${pr.number} ${pr.title}](${pr.url}) by ${pr.author}`,
-    `- Workflow: [${failure.workflow.name} / ${failure.failedJob.name}](${failure.workflow.runUrl}), step "${failure.failedJob.failedStep}" (\`${failure.failedJob.command}\`)`,
+    ...describeIncident(failure),
     "",
     "## Diagnosis",
     "",

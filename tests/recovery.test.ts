@@ -171,6 +171,8 @@ describe("investigator failures through the CLI", { concurrency: 4 }, () => {
     const result = await runCli([...base(runId, script), "--investigator-timeout-ms", "400"]);
 
     assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /Investigator started\.[\s\S]*Sending model request\.\.\.[\s\S]*Investigator attempt timed out\.[\s\S]*Sending model request\.\.\.[\s\S]*Model response received; validating\./);
+    assert.doesNotMatch(result.stdout, /src\/cart\/total\.ts/);
     const failure = logOf(runId).find((record) => record.event === "stage.failed");
     assert.equal(failure?.code, "INVESTIGATOR_TIMEOUT");
     assert.equal(countEvents(runId, "workflow.step.retrying"), 1);

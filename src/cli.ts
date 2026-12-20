@@ -12,15 +12,32 @@ const USAGE = `Redline engine spike (with the Failure Investigator agent)
 Usage: node src/cli.ts [options]
 
 Model (the investigator needs one; there is no default):
-  --model <vendor:model>        Live model, e.g. openai:gpt-4o-mini. The key comes from the vendor's env var
-                                (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...). Also settable with REDLINE_INVESTIGATOR_MODEL.
+  --model <vendor:model>        Live model, e.g. ollama:qwen3:4b or openai:gpt-4o-mini.
+                                Also settable with REDLINE_INVESTIGATOR_MODEL. Hosted providers may require a key.
+  Ollama: OLLAMA_HOST           Server root (default http://localhost:11434); local Ollama needs no API key.
+                                Omega uses the native /api/chat endpoint, not /v1.
+          REDLINE_OLLAMA_NUM_CTX       Context tokens (default 8192; 2048-32768).
+          REDLINE_OLLAMA_NUM_PREDICT   Output tokens (default 1024; 128-4096).
+          REDLINE_OLLAMA_TEMPERATURE   Sampling temperature (default 0.1; 0-2).
+          REDLINE_OLLAMA_THINK         Thinking mode (default false; true or false).
   --model-script <file>         Replay recorded replies instead of calling a model (tests and key-free demos).
   --investigator-timeout-ms <n> Deadline for one investigation attempt (default 60000, or REDLINE_INVESTIGATOR_TIMEOUT_MS).
 
-Run:
+Run (sample fixture, the default):
   --run-id <id>                 Run identifier (default: a new timestamped id). Re-running an existing id resumes it.
   --runs-dir <dir>              Where run state and logs live (default: <project>/runs).
   --fixture <file>              Failed-CI fixture to load (default: fixtures/sample-failed-ci.json).
+
+GitHub (read-only): investigate real failed workflow runs of GITHUB_REPOSITORY, using the model options above.
+  --github                      Poll once: investigate every new failed run, then exit. Needs GITHUB_TOKEN and
+                                GITHUB_REPOSITORY (owner/repository); GITHUB_API_URL is optional.
+  --watch                       With --github: keep polling until Ctrl+C. Safe to kill and restart: nothing is investigated twice.
+  --github-run <id>             With --github: investigate one specific workflow run (its newest attempt) and exit.
+  --poll-interval-seconds <n>   Seconds between polls with --watch (10-3600, default 300, or REDLINE_GITHUB_POLL_INTERVAL_SECONDS).
+  --lookback-hours <n>          How far back to look for failed runs (1-168, default 24, or REDLINE_GITHUB_LOOKBACK_HOURS).
+  --max-runs-per-poll <n>       New failures investigated per poll (1-50, default 5, or REDLINE_GITHUB_MAX_RUNS_PER_POLL).
+                                Run ids are derived from the workflow run, so --run-id and --fixture do not apply.
+                                State (ledger, watcher log, one run directory per failure) is under --runs-dir.
 
 Interruption simulation:
   --crash-during <stage>        This process SIGKILLs itself at the start of <stage>.
@@ -60,6 +77,33 @@ function defaultRunId(): string {
   return `spike-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-")}`;
 }
 
+const INVESTIGATOR_PROGRESS: Record<string, string> = {
+  "investigator.started": "Investigator started.",
+  "investigator.model_request": "Sending model request...",
+  "investigator.model_response": "Model response received; validating.",
+  "investigator.model_failure": "Model request failed.",
+  "investigator.timeout": "Investigator attempt timed out."
+};
+
+function printInvestigatorProgress(event: string): void {
+  const message = INVESTIGATOR_PROGRESS[event];
+  if (message) console.log(`[investigator] ${message}`);
+}
+
+/** The GitHub options only make sense together, and GitHub mode derives its own run ids and has no fixture. */
+function githubFlagsCheck(values: Record<string, string | boolean | undefined>): void {
+  if (!values.github) {
+    for (const flag of ["watch", "github-run", "poll-interval-seconds", "lookback-hours", "max-runs-per-poll"]) {
+      if (values[flag] !== undefined) throw new UsageError(`--${flag} needs --github`);
+    }
+    return;
+  }
+  for (const flag of ["run-id", "fixture"]) {
+    if (values[flag] !== undefined) throw new UsageError(`--${flag} does not apply with --github (run ids come from the workflow run)`);
+  }
+  if (values.watch && values["github-run"] !== undefined) throw new UsageError("use either --watch or --github-run, not both");
+}
+
 async function main(): Promise<number> {
   let values;
   try {
@@ -68,6 +112,12 @@ async function main(): Promise<number> {
         "run-id": { type: "string" },
         "runs-dir": { type: "string" },
         fixture: { type: "string" },
+        github: { type: "boolean" },
+        watch: { type: "boolean" },
+        "github-run": { type: "string" },
+        "poll-interval-seconds": { type: "string" },
+        "lookback-hours": { type: "string" },
+        "max-runs-per-poll": { type: "string" },
         model: { type: "string" },
         "model-script": { type: "string" },
         "investigator-timeout-ms": { type: "string" },
@@ -90,6 +140,7 @@ async function main(): Promise<number> {
   let hooks: StageHooks | undefined;
   try {
     hooks = hooksFrom(values);
+    githubFlagsCheck(values);
   } catch (error) {
     if (error instanceof UsageError) {
       console.error(`${error.message}\n\n${USAGE}`);
@@ -108,12 +159,23 @@ async function main(): Promise<number> {
       modelScript: values["model-script"],
       timeoutMs: values["investigator-timeout-ms"] === undefined ? undefined : Number(values["investigator-timeout-ms"])
     });
+    if (values.github) {
+      const { runGitHubMode } = await import("./github/cli.ts");
+      return await runGitHubMode({
+        values,
+        runsDir: values["runs-dir"] ?? join(projectRoot, "runs"),
+        investigator,
+        hooks,
+        onInvestigatorProgress: printInvestigatorProgress
+      });
+    }
     const { runOrResume } = await import("./engine/run.ts");
     const result = await runOrResume({
       runId,
       runsDir: values["runs-dir"] ?? join(projectRoot, "runs"),
       fixturePath: values.fixture ?? join(projectRoot, "fixtures", "sample-failed-ci.json"),
       investigator,
+      onInvestigatorProgress: printInvestigatorProgress,
       ...(hooks ? { hooks } : {})
     });
     console.log(`run id:   ${result.runId}`);

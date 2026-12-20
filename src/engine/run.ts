@@ -3,17 +3,25 @@ import { join, resolve } from "node:path";
 import type { AgentWorkflowRunStatus, AgentWorkflowStreamEvent } from "@future-agi/omega-core";
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint-store.ts";
 import { CheckpointError, describeError } from "./errors.ts";
+import { parseFailureInput } from "./guards.ts";
 import { ExecutionLog } from "./log.ts";
 import type { InvestigatorSettings } from "./investigator/model.ts";
-import type { MorningReport } from "./types.ts";
+import type { FailureInput, MorningReport } from "./types.ts";
 import { buildWorkflow, createRunner, type EngineContext, type StageHooks } from "./workflow.ts";
+import type { GitHubClient } from "../github/client.ts";
+import type { GitHubRunRef } from "../github/ingest.ts";
 
 export type RunOptions = {
   runId: string;
   runsDir: string;
-  fixturePath: string;
+  /** A sample fixture to load. Give exactly one of `fixturePath` and `github`. */
+  fixturePath?: string;
+  /** A GitHub workflow run attempt to investigate. Needs `githubClient`, which is read-only and never written to a checkpoint. */
+  github?: GitHubRunRef;
+  githubClient?: GitHubClient;
   /** The Failure Investigator's model and limits. Required: there is no default model. */
   investigator: InvestigatorSettings;
+  onInvestigatorProgress?: (event: string) => void;
   hooks?: StageHooks;
   now?: () => Date;
 };
@@ -39,12 +47,24 @@ export function runDirectory(runsDir: string, runId: string): string {
   return join(resolve(runsDir), runId);
 }
 
+/** Exactly one source is allowed, and a GitHub reference is validated here so a bad one never reaches a checkpoint. */
+function failureInputFor(options: RunOptions): FailureInput {
+  if ((options.fixturePath === undefined) === (options.github === undefined)) {
+    throw new TypeError("runOrResume needs exactly one of fixturePath and github");
+  }
+  return parseFailureInput(
+    "load_failure",
+    options.github === undefined ? { kind: "fixture", fixturePath: resolve(options.fixturePath as string) } : { kind: "github", ...options.github }
+  );
+}
+
 /**
  * Starts the run when it has no checkpoint, resumes it from its last checkpoint otherwise, and does nothing when it already finished.
  * Calling it again after any crash is the recovery procedure.
  */
 export async function runOrResume(options: RunOptions): Promise<RunResult> {
   const { runId } = options;
+  const failureInput = failureInputFor(options);
   const runDir = runDirectory(options.runsDir, runId);
   mkdirSync(runDir, { recursive: true });
   const log = new ExecutionLog(join(runDir, "execution.log.jsonl"), runId);
@@ -74,6 +94,7 @@ export async function runOrResume(options: RunOptions): Promise<RunResult> {
   log.write("process.started", {
     mode,
     resumedFrom,
+    source: failureInput.kind === "github" ? { kind: "github", repository: failureInput.repository, runId: failureInput.runId, attempt: failureInput.attempt } : { kind: "fixture" },
     investigator: { provider: options.investigator.model.label, kind: options.investigator.model.kind }
   });
 
@@ -82,6 +103,8 @@ export async function runOrResume(options: RunOptions): Promise<RunResult> {
     runDir,
     log,
     investigator: options.investigator,
+    ...(options.githubClient ? { github: options.githubClient } : {}),
+    ...(options.onInvestigatorProgress ? { onInvestigatorProgress: options.onInvestigatorProgress } : {}),
     ...(options.hooks ? { hooks: options.hooks } : {}),
     ...(options.now ? { now: options.now } : {})
   };
@@ -102,7 +125,7 @@ export async function runOrResume(options: RunOptions): Promise<RunResult> {
   try {
     const run =
       saved === undefined
-        ? await runner.run(workflow, { input: { runId, fixturePath: resolve(options.fixturePath) } })
+        ? await runner.run(workflow, { input: { runId, source: failureInput } })
         : await runner.resume(
             workflow,
             { input: saved.checkpoint.state.input as never },

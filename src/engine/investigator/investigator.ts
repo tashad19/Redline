@@ -41,6 +41,7 @@ export async function investigate(failure: FailedCiRun, settings: InvestigatorSe
   const app = createOmega({
     providers: [provider],
     maxTurns: 2,
+    middleware: [{ name: "investigator-progress", beforeModel: () => { log("investigator.model_request"); } }],
     agents: [
       agent({
         id: INVESTIGATOR_ID,
@@ -87,6 +88,7 @@ export async function investigate(failure: FailedCiRun, settings: InvestigatorSe
     call.catch(() => undefined); // The race may already have settled; a late rejection must not become an unhandled one.
     result = await Promise.race([call, deadline]);
   } catch (error) {
+    if (error instanceof StageError && error.code === "INVESTIGATOR_TIMEOUT") log("investigator.timeout", { timeoutMs: settings.timeoutMs });
     throw describeFailure(error);
   } finally {
     clearTimeout(timer);

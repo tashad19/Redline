@@ -10,14 +10,16 @@ import {
   toolStep
 } from "@future-agi/omega-core";
 import type { AgentWorkflow, AgentWorkflowStreamEventHandler, JsonObject, JsonValue, ToolDefinition } from "@future-agi/omega-core";
-import { StageError, describeError, isRetryableInvestigatorFailure } from "./errors.ts";
+import { StageError, describeError, githubStageError, isRetryableIngestFailure, isRetryableInvestigatorFailure } from "./errors.ts";
 import { writeFileAtomic } from "./fs-util.ts";
-import { parseFailedCiRun, parseInvestigation, parseRepairPlan, parseVerification } from "./guards.ts";
+import { parseFailedCiRun, parseFailureInput, parseInvestigation, parseRepairPlan, parseVerification } from "./guards.ts";
 import { investigate } from "./investigator/investigator.ts";
 import { MAX_TIMEOUT_MS, type InvestigatorSettings } from "./investigator/model.ts";
 import { ExecutionLog, summarizeHistory } from "./log.ts";
 import { buildMorningReport, loadFailure, planRepair, verifyPlan } from "./stages.ts";
-import type { StageName } from "./types.ts";
+import type { GitHubClient } from "../github/client.ts";
+import { ingestGitHubFailure } from "../github/ingest.ts";
+import type { FailedCiRun, FailureInput, StageName } from "./types.ts";
 
 /** Test and demo hooks for simulating trouble inside a stage. They never change what a stage computes. */
 export type StageHooks = {
@@ -36,6 +38,9 @@ export type EngineContext = {
   runDir: string;
   log: ExecutionLog;
   investigator: InvestigatorSettings;
+  /** Read-only GitHub access for a run whose failure comes from GitHub. Never stored in a checkpoint. */
+  github?: GitHubClient;
+  onInvestigatorProgress?: (event: string) => void;
   hooks?: StageHooks;
   now?: () => Date;
 };
@@ -91,14 +96,27 @@ function schema(properties: Record<string, "string" | "object">): JsonObject {
   };
 }
 
+/** Stage 1: a failure from a fixture file, or fetched read-only from GitHub. Either way the result is the same normalized shape. */
+async function loadFailureFrom(ctx: EngineContext, input: FailureInput): Promise<FailedCiRun> {
+  if (input.kind === "fixture") return loadFailure(input.fixturePath);
+  if (ctx.github === undefined) {
+    throw githubStageError("GITHUB_NOT_CONFIGURED", "this run takes its failure from GitHub, but no GitHub client is configured (set GITHUB_TOKEN and GITHUB_REPOSITORY)");
+  }
+  return ingestGitHubFailure(ctx.github, input, {
+    ...(ctx.now ? { now: ctx.now } : {}),
+    log: (event, data) => ctx.log.write(event, data)
+  });
+}
+
 export function createStageTools(ctx: EngineContext): ToolDefinition[] {
   const now = ctx.now ?? (() => new Date());
   return [
     tool({
       name: "load_failure",
-      description: "Load and validate a sample failed CI run.",
-      inputSchema: schema({ fixturePath: "string" }),
-      execute: ({ fixturePath }: { fixturePath: string }) => instrument(ctx, "load_failure", () => loadFailure(fixturePath))
+      description: "Load and validate a failed CI run, from a sample fixture or (read-only) from the GitHub REST API.",
+      inputSchema: schema({ source: "object" }),
+      execute: ({ source }: { source: JsonValue }) =>
+        instrument(ctx, "load_failure", () => loadFailureFrom(ctx, parseFailureInput("load_failure", source)))
     }),
     tool({
       name: "investigate_failure",
@@ -106,7 +124,10 @@ export function createStageTools(ctx: EngineContext): ToolDefinition[] {
       inputSchema: schema({ failure: "object" }),
       execute: ({ failure }: { failure: JsonValue }) =>
         instrument(ctx, "investigate_failure", () =>
-          investigate(parseFailedCiRun("investigate_failure", failure), ctx.investigator, (event, data) => ctx.log.write(event, data))
+          investigate(parseFailedCiRun("investigate_failure", failure), ctx.investigator, (event, data) => {
+            ctx.log.write(event, data);
+            ctx.onInvestigatorProgress?.(event);
+          })
         )
     }),
     tool({
@@ -165,10 +186,12 @@ export function buildWorkflow(): AgentWorkflow {
     description: "Load a failed CI run, investigate it with an Omega agent, plan a repair, verify the plan and write a morning report.",
     steps: [
       inputStep(),
-      // Reading a file can fail transiently. Validation errors are deterministic and fail on both attempts.
+      // Reading a file can fail transiently, and so can GitHub (its client has its own bounded retries on top). Validation errors
+      // are deterministic and fail on both attempts; a bad token, a missing repository or a run with nothing to investigate is
+      // not retried at all.
       toolStep("load_failure", "load_failure", {
-        arguments: { fixturePath: "{{input.fixturePath}}" },
-        retry: { maxAttempts: 2, backoffMs: 25 }
+        arguments: { source: "{{input.source}}" },
+        retry: { maxAttempts: 2, backoffMs: 25, retryOn: isRetryableIngestFailure }
       }),
       // The Failure Investigator. A provider error, timeout, malformed reply or unsupported diagnosis fails the attempt, and
       // Omega asks again with backoff. A missing model or key is not retried. A reply that never validates leaves a failed
