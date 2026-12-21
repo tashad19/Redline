@@ -302,6 +302,18 @@ npm.cmd run spike -- --github --github-run <workflow-run-id> --model ollama:qwen
 
 Set `SONAR_TOKEN` and `SONAR_PROJECT_KEY` together or not at all (only one is a configuration error). Requests have a 15 s timeout and up to 3 retries for transient failures (honouring `Retry-After` up to 30 s), and the whole stage has a 90 s deadline.
 
+## Repair safety foundations (Phase 1; no worker is started)
+
+`src/repair/` holds the controls that must exist before a Tirion coding worker is ever launched. Nothing in it spawns Tirion, commits, pushes or opens a pull request, and it is not wired into the investigation workflow.
+
+- **Authorization** (`policy.ts`): a repair needs the exact full plan digest (`--authorize-repair <planDigest>`) and a scope of exact files that are not protected (tests, manifests, CI, tool configuration, agent instructions, secrets).
+- **Worktree validator** (`validator.ts`, `snapshot.ts`): hashes every file in the worktree, tracked, untracked and ignored, and the git administrative files, and compares them with the baseline. Only the authorized files may change, and only in content. Any state it cannot fully read is `indeterminate`, which every caller treats as a failure.
+- **Ledger** (`ledger.ts`): one atomically written, digest-protected record per repair, written before each action. A repair is launched at most once.
+- **Recovery** (`recovery.ts`, `process-identity.ts`, `run-evidence.ts`): a deterministic decision from the ledger, process identity (pid, start time, command line), session metadata, the result file and JSONL stream, the guard audit and the validator. Unknown or inconsistent state escalates; no branch resumes a worker.
+- **Guard, settings and launch** (`guard/`, `settings.ts`, `launch.ts`): Redline's own Tirion settings file, a fail-closed PreToolUse/PostToolUse hook with an audit, and a launch specification that is built and re-verified but never executed.
+
+Run `npm.cmd test` to exercise them; the tests use temporary repositories, fake processes and sessions, and only ever signal processes they start themselves.
+
 ## Environment
 
 Copy `.env.example` to `.env` and fill in the settings you need: the model settings for a live investigator (see above), `GITHUB_TOKEN` and `GITHUB_REPOSITORY` for the GitHub watcher, and `SONAR_TOKEN`, `SONAR_PROJECT_KEY` and optionally `SONAR_HOST_URL` for SonarQube intelligence. `.env` is git-ignored. Keep credentials and generated run artifacts local; do not commit secrets. Tests never read your model, key or token: they replay recorded replies, use loopback fakes of the GitHub and SonarQube APIs and other fake transports, and strip those variables from child processes.
@@ -311,6 +323,7 @@ Copy `.env.example` to `.env` and fill in the settings you need: the model setti
 - `src/engine/` — the workflow, stages, checkpoint store and execution log; `src/engine/investigator/` is the Failure Investigator (prompt, schema, validation, model setup); `src/cli.ts` is the entry point.
 - `src/github/` — the read-only GitHub client, ingestion (normalization), run discovery, the durable ledger, the single-watcher lock and the watcher loop.
 - `src/sonar/` — the read-only SonarQube client, endpoint wrappers, analysis association (`intel.ts`), the policy that turns findings into plan constraints (`assess.ts`) and the report section.
+- `src/repair/` — the Phase 1 safety foundations for the future repair worker (see above); `src/repair/guard/` is the hook Tirion would run.
 - `fixtures/` — the sample failed-CI run and `model-scripts/` with recorded investigator replies.
 - `tests/` — stage and planner unit tests, investigator tests with a scripted provider, GitHub and SonarQube client / association / policy tests against loopback fakes (`tests/fake-github.ts`, `tests/fake-sonar.ts`), in-process workflow tests, and recovery tests that kill and restart real processes, including during polling.
 - `runs/` — local, ignored run artifacts; these may contain sensitive diagnostic data. Tests create and remove `test-*` runs here (set `REDLINE_KEEP_TEST_RUNS=1` to keep them); GitHub tests use temporary directories. GitHub state is under `runs/_state/github/`.
