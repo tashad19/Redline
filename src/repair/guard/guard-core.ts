@@ -1,5 +1,5 @@
-import { existsSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { pathKey } from "../paths.ts";
 import type { AuditRecord } from "./audit.ts";
 
@@ -35,21 +35,25 @@ const SECRET_NAME = /(^|[\\/])(\.env(\..*)?|[^\\/]*\.(pem|key|p12|pfx)|credentia
 
 type Resolved = { ok: true; rel: string } | { ok: false; why: string };
 
-/** Resolves a tool-supplied path as the file system will: absolute, links and short names resolved, compared without regard to case. */
+/** Resolves a tool-supplied path without following symlinks or reparse points beneath the worktree. */
 function resolveInside(root: string, value: unknown): Resolved {
   if (typeof value !== "string" || value.length === 0) return { ok: false, why: "empty path" };
   if (value.includes("\0") || /^\\\\[?.]\\/.test(value)) return { ok: false, why: "device or NUL path" };
   if (/:/.test(value.replace(/^[A-Za-z]:[\\/]/, ""))) return { ok: false, why: "alternate data stream or drive syntax" };
   const absolute = resolve(root, value);
-  let probe = absolute;
-  while (!existsSync(probe)) {
-    const up = dirname(probe);
-    if (up === probe) break;
-    probe = up;
-  }
-  const real = realpathSync.native(probe) + absolute.slice(probe.length);
-  const rel = relative(root, real);
+  const rel = relative(root, absolute);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return { ok: false, why: "outside the worktree" };
+
+  let probe = root;
+  for (const segment of rel.split(sep)) {
+    probe = resolve(probe, segment);
+    try {
+      if (lstatSync(probe).isSymbolicLink()) return { ok: false, why: "symlink or reparse point in path" };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
+      throw error;
+    }
+  }
   return { ok: true, rel: rel.split(sep).join("/") };
 }
 

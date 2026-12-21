@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -128,6 +128,19 @@ describe("guard decisions", () => {
       assert.equal(decision.allow ? "allow" : "deny", expected, "reason" in decision ? decision.reason : "allowed");
     });
   }
+
+  it("denies an approved path beneath a dangling symlink or junction", () => {
+    const danglingPath = repo.at("src/dangling-dir");
+    symlinkSync(repo.at("outside/missing-target"), danglingPath, process.platform === "win32" ? "junction" : "dir");
+    try {
+      const targetPath = join(danglingPath, "target.js");
+      const decision = decideToolCall(edit(targetPath), { ...policy, editable: ["src/dangling-dir/target.js"] });
+      assert.equal(decision.allow, false);
+      assert.match("reason" in decision ? decision.reason : "", /symlink or reparse point/);
+    } finally {
+      rmSync(danglingPath, { force: true });
+    }
+  });
 });
 
 describe("guard hook events (in process)", () => {
