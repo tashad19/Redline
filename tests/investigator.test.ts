@@ -263,9 +263,25 @@ describe("Failure Investigator: evidence must come from the supplied log", () =>
     await expectFailure(run(sampleFailure, [wrongLine]).result, "INVESTIGATOR_INVALID_EVIDENCE", /quote for line 4/);
   });
 
-  it("rejects a suspected file that never appears in the log", async () => {
+  it("keeps a diagnosis whose evidence is valid when a suspected file is not in the log, and quarantines the file", async () => {
     const turn = reply({ suspectedFiles: ["src/cart/total.ts", "src/payments/charge.ts"] });
-    await expectFailure(run(sampleFailure, [turn]).result, "INVESTIGATOR_INVALID_EVIDENCE", /src\/payments\/charge\.ts/);
+    const investigation = await run(sampleFailure, [turn]).result;
+    assert.deepEqual(investigation.suspectedFiles, ["src/cart/total.ts"], "only a log-backed file stays a suspected file");
+    assert.deepEqual(investigation.unverifiedSuspectedFiles, ["src/payments/charge.ts"]);
+    assert.equal(investigation.evidence.length, 2, "the log evidence itself is untouched");
+  });
+
+  it("still rejects the whole reply when the evidence is fabricated, even if the files are fine", async () => {
+    const turn = reply({ evidence: [{ line: 4, quote: "error TS9999: made up" }], suspectedFiles: ["src/payments/charge.ts"] });
+    await expectFailure(run(sampleFailure, [turn]).result, "INVESTIGATOR_INVALID_EVIDENCE", /quote for line 4/);
+  });
+
+  it("cleans and bounds an unverified file hint, because it is untrusted model text", async () => {
+    const hostile = `src/\u001b[31mx\n.ts ${"a".repeat(120)}`;
+    const investigation = await run(sampleFailure, [reply({ suspectedFiles: [hostile, "   ", "src/dup.ts", "src/dup.ts"] })]).result;
+    assert.equal(investigation.unverifiedSuspectedFiles.length, 2, "the blank hint is dropped and the duplicate is collapsed");
+    assert.ok(investigation.unverifiedSuspectedFiles.every((hint) => hint.length <= 200 && !/[\u0000-\u001f\u007f]/.test(hint)));
+    assert.equal(investigation.unverifiedSuspectedFiles.filter((hint) => hint === "src/dup.ts").length, 1);
   });
 
   it("requires evidence for any diagnosis except unknown", async () => {
@@ -594,7 +610,7 @@ describe("investigator model configuration", () => {
     }
   });
 
-  it("surfaces Ollama missing-model and connection failures as retryable provider errors", async () => {
+  it("treats an Ollama connection failure as transient but a missing model as permanent", async () => {
     const originalFetch = globalThis.fetch;
     try {
       for (const failure of ["missing", "offline"]) {
@@ -602,9 +618,11 @@ describe("investigator model configuration", () => {
           if (failure === "offline") throw new Error("Ollama connection refused");
           return Response.json({ error: "model not found" }, { status: 404 });
         });
-        const settings = await resolveInvestigatorSettings({ model: "ollama:qwen3:4b", env: {} });
+        const settings = await resolveInvestigatorSettings({ model: "ollama:qwen3:4b", env: { OMEGA_MODEL_RETRY: "off" } });
         const error = await expectFailure(investigate(sampleFailure, settings, noLog), "INVESTIGATOR_PROVIDER_ERROR", failure === "offline" ? /connection refused/ : /404/);
-        assert.equal(isRetryableInvestigatorFailure(new Error(error.message)), true);
+        // A model that was never pulled stays missing however often it is asked for; a server that is down may come back.
+        assert.equal(isRetryableInvestigatorFailure(new Error(error.message)), failure === "offline");
+        assert.match(error.message, failure === "offline" ? /\[unknown\]/ : /\[client_error\]/);
       }
     } finally {
       globalThis.fetch = originalFetch;

@@ -68,7 +68,7 @@ describe("crash recovery with real process termination", { concurrency: 4 }, () 
     assert.notEqual(crashed.code, 0);
     assert.equal(modelResponses(runId), 1);
     const saved = JSON.parse(readFileSync(runPath(runId, "checkpoint.json"), "utf8")).checkpoint;
-    assert.deepEqual(saved.completedNodeIds, ["input", "load_failure", "investigate_failure"]);
+    assert.deepEqual(saved.completedNodeIds, ["input", "load_failure", "investigate_failure", "localize_failure", "gather_sonar_intelligence"]);
     assert.deepEqual(saved.nextNodeIds, ["plan_repair"]);
 
     // A script that would fail loudly if the model were asked again: the resume must not touch it.
@@ -171,7 +171,7 @@ describe("investigator failures through the CLI", { concurrency: 4 }, () => {
     const result = await runCli([...base(runId, script), "--investigator-timeout-ms", "400"]);
 
     assert.equal(result.code, 0, result.stderr);
-    assert.match(result.stdout, /Investigator started\.[\s\S]*Sending model request\.\.\.[\s\S]*Investigator attempt timed out\.[\s\S]*Sending model request\.\.\.[\s\S]*Model response received; validating\./);
+    assert.match(result.stdout, /Investigator started \(attempt deadline[\s\S]*Sending model request\.\.\.[\s\S]*Investigator attempt timed out\.[\s\S]*Sending model request\.\.\.[\s\S]*Model response received; validating\./);
     assert.doesNotMatch(result.stdout, /src\/cart\/total\.ts/);
     const failure = logOf(runId).find((record) => record.event === "stage.failed");
     assert.equal(failure?.code, "INVESTIGATOR_TIMEOUT");
@@ -187,7 +187,8 @@ describe("investigator failures through the CLI", { concurrency: 4 }, () => {
     assert.equal(failed.code, 3);
     assert.match(failed.stderr, /INVESTIGATOR_PROVIDER_ERROR/);
     assert.match(failed.stderr, /Re-run with --run-id/);
-    assert.equal(countEvents(runId, "investigator.model_failure"), 3);
+    assert.equal(countEvents(runId, "investigator.model_failure"), 2, "one attempt and one retry");
+    assert.equal(countEvents(runId, "investigator.attempt_failed"), 2);
     assert.equal(checkpointPhase(runId), "failed");
     assert.equal(existsSync(runPath(runId, "morning-report.md")), false);
 
@@ -196,7 +197,7 @@ describe("investigator failures through the CLI", { concurrency: 4 }, () => {
     assert.match(recovered.stdout, /resumed from failed checkpoint/);
     const counts = stageCounts(logOf(runId));
     assert.deepEqual(counts.load_failure, { started: 1, completed: 1 });
-    assert.deepEqual(counts.investigate_failure, { started: 4, completed: 1 });
+    assert.deepEqual(counts.investigate_failure, { started: 3, completed: 1 });
     assert.equal(modelResponses(runId), 1);
   });
 });

@@ -1,7 +1,11 @@
 import type { JsonValue } from "@future-agi/omega-core";
 import { investigatorError } from "../errors.ts";
 import type { Evidence, FailedCiRun, Investigation, RecommendedActionType, RiskLevel, FailureCategory } from "../types.ts";
-import { findEvidenceProblems, normalizeText, presentLog } from "./log-view.ts";
+import { findEvidenceProblems, normalizeText, partitionSuspectedFiles, presentLog } from "./log-view.ts";
+import { cleanText } from "../../sonar/sanitize.ts";
+
+const MAX_HINTS = 10;
+const MAX_HINT_CHARS = 200;
 
 export type Diagnosis = Omit<Investigation, "provenance">;
 
@@ -40,7 +44,12 @@ export function validateDiagnosis(json: JsonValue, failure: FailedCiRun): Diagno
       evidence.push({ line: item.line, text: actual });
     }
   }
-  evidenceProblems.push(...findEvidenceProblems(failure, [], raw.suspectedFiles));
+  evidenceProblems.push(...findEvidenceProblems(failure, [], []));
+  // A file the log never prints (typically the source file a failing test imports) cannot be log evidence. It is a hint the model
+  // may be right about, so the diagnosis is kept, but the claim is quarantined: it is never scope, never evidence, and is shown to
+  // a human as unverified. Redline finds the test-to-source relationship itself, from the repository's imports.
+  const { supported, unsupported } = partitionSuspectedFiles(failure, raw.suspectedFiles);
+  const unverified = [...new Set(unsupported.map((file) => cleanText(file, MAX_HINT_CHARS)).filter((file) => file !== ""))].slice(0, MAX_HINTS);
   if (raw.category !== "unknown" && evidence.length === 0 && evidenceProblems.length === 0) {
     evidenceProblems.push(`a ${raw.category} diagnosis needs at least one cited log line`);
   }
@@ -67,7 +76,8 @@ export function validateDiagnosis(json: JsonValue, failure: FailedCiRun): Diagno
     confidence: raw.confidence,
     rootCause: raw.rootCause.trim(),
     evidence,
-    suspectedFiles: [...new Set(raw.suspectedFiles)],
+    suspectedFiles: [...new Set(supported)],
+    unverifiedSuspectedFiles: unverified,
     recommendedAction: { type: action, detail: raw.recommendedAction.detail.trim() },
     repairRisk: raw.repairRisk,
     humanReviewRequired: raw.humanReviewRequired

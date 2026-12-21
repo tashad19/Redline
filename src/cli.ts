@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { CheckpointError, ConfigurationError, describeError } from "./engine/errors.ts";
+import { describeInvestigatorProgress } from "./engine/investigator/progress.ts";
 import { STAGES, type StageName } from "./engine/types.ts";
 import type { StageHooks } from "./engine/workflow.ts";
 
@@ -20,6 +21,9 @@ Model (the investigator needs one; there is no default):
           REDLINE_OLLAMA_NUM_PREDICT   Output tokens (default 1024; 128-4096).
           REDLINE_OLLAMA_TEMPERATURE   Sampling temperature (default 0.1; 0-2).
           REDLINE_OLLAMA_THINK         Thinking mode (default false; true or false).
+          REDLINE_OLLAMA_FIRST_BYTE_TIMEOUT_MS  Longest wait for a model's first byte per request (default 300000;
+                                       1000-1800000). A cold prompt on a laptop CPU can need minutes; keep
+                                       --investigator-timeout-ms (max 600000) above it.
   --model-script <file>         Replay recorded replies instead of calling a model (tests and key-free demos).
   --investigator-timeout-ms <n> Deadline for one investigation attempt (default 60000, or REDLINE_INVESTIGATOR_TIMEOUT_MS).
 
@@ -38,6 +42,12 @@ GitHub (read-only): investigate real failed workflow runs of GITHUB_REPOSITORY, 
   --max-runs-per-poll <n>       New failures investigated per poll (1-50, default 5, or REDLINE_GITHUB_MAX_RUNS_PER_POLL).
                                 Run ids are derived from the workflow run, so --run-id and --fixture do not apply.
                                 State (ledger, watcher log, one run directory per failure) is under --runs-dir.
+
+SonarQube Cloud (read-only, GitHub mode only; sample fixtures are never looked up):
+  SONAR_TOKEN                   Token with Browse permission on the project. Environment only; never logged.
+  SONAR_PROJECT_KEY             Project key, e.g. tashad19_dispatch-api. Set with SONAR_TOKEN, or leave both unset.
+  SONAR_HOST_URL                Web API v1 host (default https://sonarcloud.io; https://sonarqube.us, https://sonarqube.au).
+                                Without Sonar settings the morning report says SonarQube was not consulted.
 
 Interruption simulation:
   --crash-during <stage>        This process SIGKILLs itself at the start of <stage>.
@@ -77,17 +87,8 @@ function defaultRunId(): string {
   return `spike-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-")}`;
 }
 
-const INVESTIGATOR_PROGRESS: Record<string, string> = {
-  "investigator.started": "Investigator started.",
-  "investigator.model_request": "Sending model request...",
-  "investigator.model_response": "Model response received; validating.",
-  "investigator.model_failure": "Model request failed.",
-  "investigator.timeout": "Investigator attempt timed out."
-};
-
-function printInvestigatorProgress(event: string): void {
-  const message = INVESTIGATOR_PROGRESS[event];
-  if (message) console.log(`[investigator] ${message}`);
+function printInvestigatorProgress(event: string, data?: Record<string, unknown>): void {
+  for (const line of describeInvestigatorProgress(event, data)) console.log(`[investigator] ${line}`);
 }
 
 /** The GitHub options only make sense together, and GitHub mode derives its own run ids and has no fixture. */

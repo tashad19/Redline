@@ -2,6 +2,13 @@ import { readFileSync } from "node:fs";
 import { StageError } from "./errors.ts";
 import { parseFailedCiRun } from "./guards.ts";
 import { findEvidenceProblems, normalizePath } from "./investigator/log-view.ts";
+import { fence, inline, link } from "./markdown.ts";
+import { assessSonar, type SonarAssessment } from "../sonar/assess.ts";
+import { describeSonar } from "../sonar/report.ts";
+import type { SonarIntelligence } from "../sonar/types.ts";
+import { confirmedFiles, describeLocalizationEffect, findLocalizationProblems } from "../localize/validate.ts";
+import { describeLocalization } from "../localize/report.ts";
+import type { Localization } from "../localize/types.ts";
 import type {
   FailedCiRun,
   FailureCategory,
@@ -170,14 +177,55 @@ const VERIFICATION_BY_CATEGORY: Record<FailureCategory, readonly string[]> = {
   unknown: []
 };
 
-/** Stage 3: turn the Investigator's diagnosis into a structured, policy-checked repair plan. */
-export function planRepair(failure: FailedCiRun, investigation: Investigation): RepairPlan {
+/** How SonarQube's findings change a decision: only ever stricter, and the plan records what it did. */
+function applySonar(decision: Decision, assessment: SonarAssessment): { decision: Decision; notes: string[] } {
+  if (decision.action !== "attempt_fix") {
+    return { decision, notes: [`SonarQube did not change the decision, which was already ${decision.action} (${decision.policyRule}). ${assessment.summary}`] };
+  }
+  if (assessment.escalate !== null) {
+    const { rule, risk, rationale } = assessment.escalate;
+    return {
+      decision: { action: "escalate", risk: maxRisk(decision.risk, risk), policyRule: rule, safetyRationale: rationale },
+      notes: [`SonarQube turned an attempted repair into an escalation (${rule}). ${assessment.summary}`]
+    };
+  }
+  if (RISK_RANK[assessment.riskFloor] > RISK_RANK[decision.risk]) {
+    return {
+      decision: { ...decision, risk: assessment.riskFloor },
+      notes: [`SonarQube raised the repair risk from ${decision.risk} to ${assessment.riskFloor}. ${assessment.summary}`]
+    };
+  }
+  return { decision, notes: [`SonarQube did not change the decision. ${assessment.summary}`] };
+}
+
+/** Stage 4: turn the Investigator's diagnosis, SonarQube's findings and the verified test-to-source localization into a structured, policy-checked repair plan. */
+export function planRepair(failure: FailedCiRun, investigation: Investigation, sonar?: SonarIntelligence, localization?: Localization): RepairPlan {
   const changed = new Set(failure.changedFiles.map(normalizePath));
-  const expectedFiles =
+  // Files the model named, each of which must appear in the job log (checked when the diagnosis was validated).
+  const named =
     investigation.category === "infrastructure" || investigation.category === "unknown"
       ? []
       : [...new Set(investigation.suspectedFiles.map(normalizePath))].filter((file) => changed.has(file));
-  const decision = decidePolicy(investigation, expectedFiles);
+  // Files a failing test directly imports, established from the repository's import statements. Only a localization that is
+  // consistent with this failure is used, and only for a test failure: it can add scope, never relax a rule.
+  const problems = localization === undefined ? [] : findLocalizationProblems(failure, localization);
+  const imported = investigation.category === "test" && problems.length === 0 ? confirmedFiles(localization).filter((file) => changed.has(file)) : [];
+  const expectedFiles = [...new Set([...named, ...imported])];
+  const expectedFileBasis = expectedFiles.map((path) => ({
+    path,
+    bases: [...(named.includes(path) ? (["log"] as const) : []), ...(imported.includes(path) ? (["test_import"] as const) : [])]
+  }));
+  const localizationNote =
+    problems.length > 0
+      ? `The test-to-source localization was ignored because it is inconsistent with this failure (${problems[0]}).`
+      : investigation.category === "test"
+        ? describeLocalizationEffect(localization, imported.filter((file) => !named.includes(file)))
+        : `Test-to-source localization is only used for test failures, and this is a ${investigation.category} failure.`;
+
+  const assessment = assessSonar(sonar, expectedFiles);
+  const { decision: base, notes } = applySonar(decidePolicy(investigation, expectedFiles), assessment);
+  const decision =
+    base.policyRule === "cannot-localise-failure" ? { ...base, safetyRationale: `${base.safetyRationale} ${localizationNote}` } : base;
   const attempt = decision.action === "attempt_fix";
   return {
     category: investigation.category,
@@ -191,12 +239,15 @@ export function planRepair(failure: FailedCiRun, investigation: Investigation): 
     suspectedRootCause: investigation.rootCause,
     expectedFiles,
     evidence: investigation.evidence,
-    requiredVerification: attempt ? [...VERIFICATION_BY_CATEGORY[investigation.category]] : []
+    requiredVerification: attempt ? [...VERIFICATION_BY_CATEGORY[investigation.category], ...assessment.verification] : [],
+    sonarNotes: notes,
+    expectedFileBasis,
+    localizationNotes: [localizationNote]
   };
 }
 
 /** Stage 4: dry-run verification of the plan. No code exists to test yet, so this checks the plan's integrity. */
-export function verifyPlan(failure: FailedCiRun, investigation: Investigation, plan: RepairPlan): VerificationResult {
+export function verifyPlan(failure: FailedCiRun, investigation: Investigation, plan: RepairPlan, sonar?: SonarIntelligence, localization?: Localization): VerificationResult {
   const check = (name: string, passed: boolean, detail: string): VerificationCheck => ({ name, passed, detail });
   const changed = new Set(failure.changedFiles.map(normalizePath));
   const attempt = plan.action === "attempt_fix";
@@ -208,6 +259,34 @@ export function verifyPlan(failure: FailedCiRun, investigation: Investigation, p
   const outsideScope = plan.expectedFiles.filter((file) => !changed.has(normalizePath(file)));
   const looser =
     RISK_RANK[plan.risk] < RISK_RANK[investigation.repairRisk] || (investigation.humanReviewRequired && !plan.humanReviewRequired);
+
+  // Recomputed from the Sonar data, not trusted from the plan: an attempted repair must respect what SonarQube said.
+  const sonarAssessment = assessSonar(sonar, plan.expectedFiles);
+  const sonarBlocks = attempt && sonarAssessment.escalate !== null;
+  const sonarRiskTooLow = attempt && RISK_RANK[plan.risk] < RISK_RANK[sonarAssessment.riskFloor];
+  const sonarConsistent = !sonarBlocks && !sonarRiskTooLow;
+  const sonarDetail = sonarBlocks
+    ? `an automated repair is planned, but ${sonarAssessment.escalate?.rationale ?? "SonarQube forbids it"}`
+    : sonarRiskTooLow
+      ? `the plan rates the repair ${plan.risk} risk, below the ${sonarAssessment.riskFloor} SonarQube requires`
+      : sonarAssessment.summary;
+
+  // Re-checked here, not trusted from the plan: a file may be in scope only because the model's log-backed diagnosis names it, or
+  // because the localization shows a failing test directly importing it. This is separate from the log-evidence checks above.
+  const localizationProblems = localization === undefined ? [] : findLocalizationProblems(failure, localization);
+  const confirmed = new Set(localizationProblems.length === 0 ? confirmedFiles(localization).map(normalizePath) : []);
+  const named = new Set(investigation.suspectedFiles.map(normalizePath));
+  const basisOf = new Map(plan.expectedFileBasis.map((entry) => [normalizePath(entry.path), entry.bases]));
+  const scopeProblems = [...localizationProblems];
+  for (const file of plan.expectedFiles.map(normalizePath)) {
+    const bases = basisOf.get(file) ?? [];
+    if (bases.length === 0) scopeProblems.push(`${file} is in scope with no recorded basis`);
+    if (bases.includes("log") && !named.has(file)) scopeProblems.push(`${file} claims log evidence the investigation does not cite`);
+    if (bases.includes("test_import") && (plan.category !== "test" || !confirmed.has(file))) {
+      scopeProblems.push(`${file} claims a verified test import that the localization does not confirm`);
+    }
+  }
+  const imports = plan.expectedFiles.filter((file) => basisOf.get(normalizePath(file))?.includes("test_import")).length;
 
   const checks: VerificationCheck[] = [
     check(
@@ -244,6 +323,14 @@ export function verifyPlan(failure: FailedCiRun, investigation: Investigation, p
       looser
         ? "the plan is less strict than the investigation asked for"
         : `action ${plan.action} is permitted for ${plan.risk} risk (${plan.policyRule})`
+    ),
+    check("sonar-consistency", sonarConsistent, sonarDetail),
+    check(
+      "scope-basis",
+      scopeProblems.length === 0,
+      scopeProblems.length === 0
+        ? `${plan.expectedFiles.length} expected files: ${plan.expectedFiles.length - imports} by log evidence, ${imports} by a verified import from a failing test`
+        : scopeProblems.join("; ")
     )
   ];
 
@@ -253,35 +340,18 @@ export function verifyPlan(failure: FailedCiRun, investigation: Investigation, p
     mode: "plan-dry-run",
     codeModified: false,
     checks,
-    note: "Dry run: no code was modified and no tests or SonarQube analysis were executed. Those belong to later milestones."
+    note: "Dry run: no code was modified and no tests were run. Re-analysis of a fix by SonarQube belongs to a later milestone; the SonarQube and repository data above was only read."
   };
-}
-
-function fence(lines: readonly string[]): string {
-  return ["```text", ...lines.map((line) => line.replaceAll("```", "'''")), "```"].join("\n");
-}
-
-/** Untrusted text (PR titles, job names, branches) placed in a Markdown line: one line, with link and HTML syntax neutralised. */
-function inline(text: string): string {
-  return text
-    .replace(/[\u0000-\u001f\u007f]+/g, " ")
-    .replace(/[\\`[\]<>]/g, (char) => `\\${char}`)
-    .trim();
-}
-
-/** A URL from GitHub is only linked when it is plain http(s); anything else is shown as text. */
-function link(label: string, url: string): string {
-  return /^https?:\/\/[^\s()<>]+$/.test(url) ? `[${label}](${url})` : label;
 }
 
 function describeSource(failure: FailedCiRun): string {
   const { source } = failure;
   if (source.kind === "fixture") {
-    return `> Engine spike: the incident below is **${inline(source.description)}**. No GitHub API calls, Tirion changes or SonarQube analysis were made.`;
+    return `> Engine spike: the incident below is **${inline(source.description)}**. No GitHub API calls, Tirion changes or SonarQube queries were made.`;
   }
   return (
     `> Source: **real GitHub API data** for \`${failure.repository}\` run ${failure.workflow.runId} (attempt ${failure.workflow.attempt}), fetched read-only at ${source.fetchedAt}. ` +
-    "Nothing was written to GitHub. No Tirion changes or SonarQube analysis were made."
+    "Nothing was written to GitHub or SonarQube. No Tirion changes were made."
   );
 }
 
@@ -323,6 +393,8 @@ const HEADLINES: Record<ReportOutcome, string> = {
   verification_failed: "The repair plan failed verification; escalated to a human and no code was changed."
 };
 
+const seconds = (ms: number): string => `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
+
 function describeInvestigator(investigation: Investigation): string {
   const { provenance } = investigation;
   const model =
@@ -330,8 +402,46 @@ function describeInvestigator(investigation: Investigation): string {
       ? `\`${provenance.provider}\` (recorded replies, not a live model)`
       : `\`${provenance.provider}\``;
   const calls = `${provenance.modelCalls} model call${provenance.modelCalls === 1 ? "" : "s"}, ${provenance.repairs} repair${provenance.repairs === 1 ? "" : "s"}`;
-  const tokens = provenance.totalTokens === null ? "" : `, ${provenance.totalTokens} tokens`;
-  return `Failure Investigator (Omega agent, read-only) using ${model}: ${calls}${tokens}`;
+  // Input and output are different quantities and are never merged: a total is shown as a total, and unknown figures are omitted.
+  const parts: string[] = [];
+  if (provenance.inputTokens !== null && provenance.outputTokens !== null) {
+    parts.push(`${provenance.inputTokens} input + ${provenance.outputTokens} generated tokens`);
+  } else {
+    if (provenance.inputTokens !== null) parts.push(`${provenance.inputTokens} input tokens`);
+    if (provenance.outputTokens !== null) parts.push(`${provenance.outputTokens} generated tokens`);
+  }
+  if (provenance.totalTokens !== null) parts.push(`${provenance.totalTokens} tokens in total`);
+  if (provenance.providerRequests !== null) {
+    const failed = provenance.failedProviderRequests ?? 0;
+    parts.push(`${provenance.providerRequests} provider request${provenance.providerRequests === 1 ? "" : "s"}${failed > 0 ? ` (${failed} failed)` : ""}`);
+  }
+  if (provenance.firstByteMs !== null) parts.push(`first byte after ${seconds(provenance.firstByteMs)}`);
+  return `Failure Investigator (Omega agent, read-only) using ${model}: ${calls}${parts.length > 0 ? `, ${parts.join(", ")}` : ""}`;
+}
+
+/** The run-history lines about the investigator: attempts, model turns, HTTP requests, latency and tokens, counted separately. */
+function describeInvestigatorHistory(history: RunHistory): string[] {
+  const lines = [`- Investigator model calls across all processes: ${history.investigatorModelCalls} (a model call is a response, or a turn that failed)`];
+  const cost = history.investigator;
+  if (cost === undefined) return lines;
+  const causes = (list: { cause: string; count: number }[]): string => list.map((entry) => `${entry.cause} ×${entry.count}`).join(", ");
+  lines.push(
+    `- Investigation attempts: ${cost.workflowAttempts}${cost.failedAttempts > 0 ? ` (${cost.failedAttempts} failed${cost.failedAttemptsByCause.length > 0 ? `: ${causes(cost.failedAttemptsByCause)}` : ""})` : ""}`
+  );
+  if (cost.providerRequests !== null) {
+    const failed = cost.failedProviderRequests ?? 0;
+    const retries = cost.providerRetries ?? 0;
+    lines.push(
+      `- Model server requests: ${cost.providerRequests} sent, ${failed} failed${failed > 0 ? ` (${causes(cost.failedRequestsByCause)})` : ""}, ${retries} sent again after a failure inside the provider`
+    );
+    if (cost.modelLatencyMs !== null) lines.push(`- Total time in model requests, failed ones included: ${seconds(cost.modelLatencyMs)}`);
+  }
+  if (cost.inputTokens !== null || cost.outputTokens !== null) {
+    const input = cost.inputTokens === null ? "input tokens unknown" : `${cost.inputTokens} input`;
+    const output = cost.outputTokens === null ? "generated tokens unknown" : `${cost.outputTokens} generated`;
+    lines.push(`- Tokens in successful responses: ${input}, ${output}`);
+  }
+  return lines;
 }
 
 /** Stage 5: build the morning handover. The caller persists it. */
@@ -342,10 +452,12 @@ export function buildMorningReport(input: {
   plan: RepairPlan;
   verification: VerificationResult;
   history: RunHistory;
+  sonar?: SonarIntelligence;
+  localization?: Localization;
   markdownPath: string;
   now: Date;
 }): MorningReport {
-  const { runId, failure, investigation, plan, verification, history, markdownPath, now } = input;
+  const { runId, failure, investigation, plan, verification, history, sonar, localization, markdownPath, now } = input;
   const outcome = outcomeOf(plan, verification);
   const counts = {
     failuresInvestigated: 1,
@@ -374,6 +486,11 @@ export function buildMorningReport(input: {
     "",
     `- Category: **${investigation.category}** · confidence: ${Math.round(investigation.confidence * 100)}%`,
     `- Root cause: ${investigation.rootCause}`,
+    ...(investigation.unverifiedSuspectedFiles.length > 0
+      ? [
+          `- Files the model suggested that the log does not print (unverified, not evidence, never used to scope a fix): ${investigation.unverifiedSuspectedFiles.map((file) => `\`${inline(file)}\``).join(", ")}`
+        ]
+      : []),
     `- Recommended next action: \`${investigation.recommendedAction.type}\`: ${investigation.recommendedAction.detail}`,
     `- Estimated repair risk: **${investigation.repairRisk}** · human review requested by the investigator: **${investigation.humanReviewRequired ? "yes" : "no"}**`,
     `- Investigated by: ${describeInvestigator(investigation)}`,
@@ -381,6 +498,14 @@ export function buildMorningReport(input: {
     "Evidence from the job log (each line was checked against the supplied log):",
     "",
     fence(plan.evidence.length > 0 ? plan.evidence.map((item) => `L${item.line}: ${item.text}`) : ["(none)"]),
+    "",
+    "## Failure localisation",
+    "",
+    ...describeLocalization(localization, plan.localizationNotes),
+    "",
+    "## SonarQube",
+    "",
+    ...describeSonar(sonar, plan.sonarNotes),
     "",
     "## Repair plan",
     "",
@@ -402,7 +527,7 @@ export function buildMorningReport(input: {
     "",
     `- Processes that worked on this run: ${history.processes} (${history.resumes} resumed from a checkpoint)`,
     `- Stages re-executed after an interruption or failure: ${history.reexecutedStages.length > 0 ? history.reexecutedStages.join(", ") : "none"}`,
-    `- Investigator model calls across all processes: ${history.investigatorModelCalls}`,
+    ...describeInvestigatorHistory(history),
     "",
     "## Needs your attention",
     "",
@@ -422,6 +547,8 @@ export function buildMorningReport(input: {
     headline: HEADLINES[outcome],
     counts,
     history,
+    ...(sonar ? { sonar } : {}),
+    ...(localization ? { localization } : {}),
     markdownPath,
     markdown: lines.join("\n")
   };

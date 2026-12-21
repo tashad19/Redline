@@ -92,10 +92,27 @@ export function investigationOf(overrides: Partial<Investigation> = {}): Investi
       { line: 5, text: sampleFailure.failedJob.log[4] ?? "" }
     ],
     suspectedFiles: ["src/cart/total.ts"],
+    unverifiedSuspectedFiles: [],
     recommendedAction: { type: "attempt_repair", detail: "Fix the argument type and handle the undefined return." },
     repairRisk: "medium",
     humanReviewRequired: false,
-    provenance: { agent: "failure-investigator", provider: "scripted-test", providerKind: "scripted", modelCalls: 1, repairs: 0, totalTokens: null, durationMs: 1 },
+    provenance: {
+      agent: "failure-investigator",
+      provider: "scripted-test",
+      providerKind: "scripted",
+      model: null,
+      modelCalls: 1,
+      repairs: 0,
+      inputTokens: null,
+      outputTokens: null,
+      totalTokens: null,
+      providerRequests: null,
+      failedProviderRequests: null,
+      providerRetries: null,
+      modelLatencyMs: null,
+      firstByteMs: null,
+      durationMs: 1
+    },
     ...overrides
   };
 }

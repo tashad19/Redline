@@ -1,6 +1,8 @@
 import { ConfigurationError, describeError } from "../engine/errors.ts";
+import type { InvestigatorProgress } from "../engine/investigator/investigator.ts";
 import type { InvestigatorSettings } from "../engine/investigator/model.ts";
 import type { StageHooks } from "../engine/workflow.ts";
+import { resolveSonarConfig } from "../sonar/config.ts";
 import { resolveGitHubConfig } from "./config.ts";
 import {
   DEFAULT_LOOKBACK_HOURS,
@@ -23,7 +25,7 @@ export type GitHubCliOptions = {
   runsDir: string;
   investigator: InvestigatorSettings;
   hooks?: StageHooks | undefined;
-  onInvestigatorProgress: (event: string) => void;
+  onInvestigatorProgress: InvestigatorProgress;
   env?: Record<string, string | undefined>;
   print?: (line: string) => void;
 };
@@ -59,6 +61,7 @@ export async function runGitHubMode(options: GitHubCliOptions): Promise<number> 
   const env = options.env ?? process.env;
   const print = options.print ?? ((line: string) => console.log(line));
   const { client, repository } = resolveGitHubConfig(env);
+  const sonar = resolveSonarConfig(env);
 
   const pollSeconds = whole(values["poll-interval-seconds"], env[POLL_INTERVAL_ENV], "the poll interval (seconds)", DEFAULT_POLL_INTERVAL_SECONDS, 10, 3_600);
   const lookbackHours = whole(values["lookback-hours"], env[LOOKBACK_ENV], "the lookback (hours)", DEFAULT_LOOKBACK_HOURS, 1, 168);
@@ -71,6 +74,7 @@ export async function runGitHubMode(options: GitHubCliOptions): Promise<number> 
     runsDir: options.runsDir,
     client,
     investigator: options.investigator,
+    ...(sonar ? { sonar } : {}),
     lookbackHours,
     maxRunsPerPoll,
     signal: controller.signal,
@@ -98,6 +102,7 @@ export async function runGitHubMode(options: GitHubCliOptions): Promise<number> 
     print(`ledger:     ${watcher.ledger.path} (${watcher.ledger.size} run attempt(s) recorded)`);
     print(`log:        ${watcher.log.path}`);
     print(`model:      ${options.investigator.model.label}${options.investigator.model.kind === "scripted" ? " (recorded replies, not a live model)" : ""}`);
+    print(sonar ? `sonarqube:  project ${sonar.projectKey} on ${sonar.client.host} (read-only)` : "sonarqube:  not configured (set SONAR_TOKEN and SONAR_PROJECT_KEY); reports will say so");
     if (values.watch === true) {
       print(`watching every ${pollSeconds} s, looking back ${lookbackHours} h, at most ${maxRunsPerPoll} new run(s) per poll; Ctrl+C to stop`);
       await watcher.watch(pollSeconds * 1000);

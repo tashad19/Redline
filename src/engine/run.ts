@@ -5,11 +5,13 @@ import { loadCheckpoint, saveCheckpoint } from "./checkpoint-store.ts";
 import { CheckpointError, describeError } from "./errors.ts";
 import { parseFailureInput } from "./guards.ts";
 import { ExecutionLog } from "./log.ts";
+import type { InvestigatorProgress } from "./investigator/investigator.ts";
 import type { InvestigatorSettings } from "./investigator/model.ts";
 import type { FailureInput, MorningReport } from "./types.ts";
 import { buildWorkflow, createRunner, type EngineContext, type StageHooks } from "./workflow.ts";
 import type { GitHubClient } from "../github/client.ts";
 import type { GitHubRunRef } from "../github/ingest.ts";
+import type { SonarContext } from "../sonar/intel.ts";
 
 export type RunOptions = {
   runId: string;
@@ -19,9 +21,11 @@ export type RunOptions = {
   /** A GitHub workflow run attempt to investigate. Needs `githubClient`, which is read-only and never written to a checkpoint. */
   github?: GitHubRunRef;
   githubClient?: GitHubClient;
+  /** Read-only SonarQube access for a run whose failure comes from GitHub. Never written to a checkpoint. */
+  sonar?: SonarContext;
   /** The Failure Investigator's model and limits. Required: there is no default model. */
   investigator: InvestigatorSettings;
-  onInvestigatorProgress?: (event: string) => void;
+  onInvestigatorProgress?: InvestigatorProgress;
   hooks?: StageHooks;
   now?: () => Date;
 };
@@ -104,6 +108,7 @@ export async function runOrResume(options: RunOptions): Promise<RunResult> {
     log,
     investigator: options.investigator,
     ...(options.githubClient ? { github: options.githubClient } : {}),
+    ...(options.sonar ? { sonar: options.sonar } : {}),
     ...(options.onInvestigatorProgress ? { onInvestigatorProgress: options.onInvestigatorProgress } : {}),
     ...(options.hooks ? { hooks: options.hooks } : {}),
     ...(options.now ? { now: options.now } : {})

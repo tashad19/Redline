@@ -10,7 +10,7 @@ Redline is a proposed autonomous AI-powered CI recovery team for the Night Shift
 4. Verify proposed changes with tests and SonarQube.
 5. Record run artifacts and produce a morning report for human review.
 
-These are plans, not implemented capabilities, except for the **engine spike** described below: a five-stage Omega workflow with checkpointed, crash-safe execution, whose investigation stage is an AI agent (the **Failure Investigator**). Its failure comes either from a fictional sample fixture or, with `--github`, from the **read-only GitHub CI watcher** (see below), which fetches real failed workflow runs. No Tirion or SonarQube integration exists yet, and Redline never writes to GitHub. The official Future AGI Omega packages provide the intended runtime, SDK, and memory foundations; consult the [installation guide](https://docs.futureagi.com/docs/omega/get-started/installation/), [SDK and core reference](https://docs.futureagi.com/docs/omega/reference/sdk-api/), and [memory reference](https://docs.futureagi.com/docs/omega/reference/packages/memory/) before integrating them. The spike follows the official [crash-safe workflow cookbook](https://docs.futureagi.com/docs/omega/cookbook/39-crash-safe-workflow) and uses the installed `@future-agi/omega-core` 1.5.0 APIs (`defineWorkflow`, `toolStep`, `AgentWorkflowRunner`, `resume`, `agent`, `createOmega`, `runJson`).
+These are plans, not implemented capabilities, except for the **engine spike** described below: a seven-stage Omega workflow with checkpointed, crash-safe execution, whose investigation stage is an AI agent (the **Failure Investigator**). Its failure comes either from a fictional sample fixture or, with `--github`, from the **read-only GitHub CI watcher** (see below), which fetches real failed workflow runs. No Tirion integration exists yet, and Redline never writes to GitHub or SonarQube. The official Future AGI Omega packages provide the intended runtime, SDK, and memory foundations; consult the [installation guide](https://docs.futureagi.com/docs/omega/get-started/installation/), [SDK and core reference](https://docs.futureagi.com/docs/omega/reference/sdk-api/), and [memory reference](https://docs.futureagi.com/docs/omega/reference/packages/memory/) before integrating them. The spike follows the official [crash-safe workflow cookbook](https://docs.futureagi.com/docs/omega/cookbook/39-crash-safe-workflow) and uses the installed `@future-agi/omega-core` 1.5.0 APIs (`defineWorkflow`, `toolStep`, `AgentWorkflowRunner`, `resume`, `agent`, `createOmega`, `runJson`).
 
 ## Getting started
 
@@ -29,15 +29,30 @@ On Windows PowerShell, if `npm` is blocked by the execution policy, use `npm.cmd
 
 ## Engine spike
 
-A single workflow, `redline-engine-spike`, runs five stages. Each is an Omega tool step with one responsibility, and Omega takes a checkpoint after every stage.
+A single workflow, `redline-engine-spike`, runs seven stages. Each is an Omega tool step with one responsibility, and Omega takes a checkpoint after every stage.
 
 | Stage | Responsibility |
 |---|---|
 | `load_failure` | The ingestion stage. Loads and validates a failed-CI run from the sample fixture (`fixtures/sample-failed-ci.json`) **or**, read-only, from the GitHub REST API, and returns the same normalized failure either way. Retried once by Omega (not at all for a bad token, a missing repository, or a run with nothing to investigate). |
-| `investigate_failure` | Run the **Failure Investigator**, an Omega agent that reads the job log and returns a schema-validated diagnosis: category, confidence, root cause, evidence quoted from the log, recommended action, repair risk and whether a human must review. Retried up to 3 times by Omega. |
-| `plan_repair` | The **Fix Planner** (deterministic, separate from the agent) turns the diagnosis into a plan and applies the trust boundary: `attempt_fix`, `report_only` or `escalate`, with a risk level. |
-| `verify_plan` | Dry-run verification: evidence still matches the log, scope stays within the pull request, the plan respects the trust boundary. No code or tests are run. |
-| `write_morning_report` | Write `morning-report.md` and `morning-report.json`, including the diagnosis, which model produced it, and how often the run was resumed. |
+| `investigate_failure` | Run the **Failure Investigator**, an Omega agent that reads the job log and returns a schema-validated diagnosis: category, confidence, root cause, evidence quoted from the log, recommended action, repair risk and whether a human must review. Retried once by Omega for transient causes only. |
+| `localize_failure` | Deterministic, read-only, **no model**: relates the failing test files named in the log to the files the change touched, from the repository's own import statements (see [Failure localisation](#failure-localisation-test-to-source)). A repository that cannot be read is recorded as unavailable, never as "nothing related". |
+| `gather_sonar_intelligence` | Read-only **SonarQube Cloud** findings for the failing pull request or commit (see [SonarQube intelligence](#sonarqube-intelligence-read-only)). It never fails the run for a SonarQube problem: a missing answer is recorded as such. |
+| `plan_repair` | The **Fix Planner** (deterministic, separate from the agent) turns the diagnosis, the localization and the Sonar findings into a plan and applies the trust boundary: `attempt_fix`, `report_only` or `escalate`, with a risk level. Sonar and localization can only add information or make the plan stricter than the rules; neither relaxes a rule. |
+| `verify_plan` | Dry-run verification: evidence still matches the log, scope stays within the pull request, every file in scope has a verified basis (`scope-basis`), the plan respects the trust boundary and what SonarQube said. No code or tests are run. |
+| `write_morning_report` | Write `morning-report.md` and `morning-report.json`, including the diagnosis, the localization, the SonarQube findings, which model produced it, and how often the run was resumed. |
+
+### Failure localisation (test to source)
+
+A test runner reports the failing **test** file, not the implementation it imports, so the model (which may only name files that literally appear in the log) cannot name the source file a pull request broke. Localization closes that gap without weakening the log-evidence rule: it is a separate, deterministic path that never asks a model.
+
+1. **Failing tests** come from the stored log: a test-looking path on a line that reports a failure (`FAIL`, `❯`, `×`, `not ok`) or in a stack frame, never a passing `✓`/`PASS` line. Runner-workspace prefixes are stripped; any other absolute path, `..`, backslash, control character or odd character is refused.
+2. **Repository facts** are read at the failing commit with GET requests only: one `git/trees` call for the file list, then `contents` calls for the failing tests and the modules they import (at most 40 files, chains of at most 4 imports, 90 s in total). File text is scanned for imports and dropped; nothing but relationships is stored.
+3. **Static import analysis** (a lexical scan that skips comments, strings, templates and regular expressions) finds `import … from`, `import "x"`, `import("x")`, `export … from` and `require("x")`. Type-only imports are erased and ignored. Relative specifiers resolve the way TypeScript does (`./x.js` → `x.ts`, extensionless, `index`, `.json`).
+4. **Every changed file is classified**: `direct_import` (a failing test imports it itself, unambiguously) is **confirmed**; `indirect_import` (through other modules) and `ambiguous_import` (a specifier that could mean several files) are **candidates only**; the rest are listed as a changed test file, not source code, or with no demonstrated relationship. Each candidate keeps its provenance: the failing test, the log lines that name it, and the chain of imports (file, line, specifier, and the blob SHA that was read).
+
+Only **confirmed** files can enter a plan's `expectedFiles`, only for a `test` failure, and all of them do, because several remain several. Indirect and ambiguous candidates are shown to the human but never unlock a repair, so `cannot-localise-failure` still applies to them, as it does when the analysis cannot run. Every other rule (protected paths, infrastructure, dependencies, low confidence, investigator-requested review) is applied exactly as before, to localized files too. `verify_plan` recomputes the basis of each file in scope (`log` or `test_import`) and fails a plan that claims a relationship the localization does not support, or a localization that does not hold together (broken chain, a candidate the change did not touch, a relationship that the chain contradicts).
+
+**Limits:** package and path-alias imports (`@/x`, tsconfig `paths`), `vi.mock`/`jest.mock` and computed specifiers are not followed (the report counts the skipped imports); the repository is read at the run's head commit, not the merge commit a pull-request workflow actually builds; a failing test beyond the first five, or imports beyond the read budget, are noted as not analysed; a repository whose file list is too large for GitHub to return in one piece is reported as unavailable.
 
 ### Running the Failure Investigator
 
@@ -66,8 +81,17 @@ For Ollama, Redline uses Omega's native provider with `think: false` by default,
 | `REDLINE_OLLAMA_NUM_CTX` | `8192` | 2048–32768 tokens |
 | `REDLINE_OLLAMA_NUM_PREDICT` | `1024` | 128–4096 tokens |
 | `REDLINE_OLLAMA_TEMPERATURE` | `0.1` | 0–2 |
+| `REDLINE_OLLAMA_FIRST_BYTE_TIMEOUT_MS` | `300000` | 1000–1800000 ms |
 
-These are per-request limits, not guarantees of diagnosis quality. A response that reaches its token limit may be invalid and will fail validation or be retried. Larger context sizes use more memory; Ollama can truncate long prompts to fit, so size context appropriately for the input. The investigator deadline covers the complete attempt, including any schema-repair call and transport retries. The terminal prints investigator start, model request, response, failure and timeout progress without printing the prompt or credentials. A request message marks a logical model call; internal transport retries and streamed tokens are not separately printed.
+`REDLINE_OLLAMA_FIRST_BYTE_TIMEOUT_MS` is how long one request may wait for the model's first byte (Ollama sends nothing until it has read the whole prompt, which takes about two minutes on a CPU laptop). Omega's own default is 60 s, which is too short for a cold local model. It is passed to the provider, and each request is aborted when the attempt deadline passes, so a stalled request does not keep the server busy. If `REDLINE_INVESTIGATOR_TIMEOUT_MS` is shorter than this value, the start-up log warns that the deadline will win.
+
+These are per-request limits, not guarantees of diagnosis quality. A response that reaches its token limit may be invalid and will fail validation or be retried. Larger context sizes use more memory; Ollama can truncate long prompts to fit, so size context appropriately for the input. The investigator deadline covers the complete attempt, including any schema-repair call and transport retries. The terminal prints investigator start, model request, response, failure and timeout progress without printing the prompt or credentials.
+
+**Retries.** A transient failure (first-byte or idle timeout, dropped connection, server error, rate limit) is resent once inside the provider, then the whole attempt is repeated once by the workflow (2 workflow attempts, 2 s backoff with jitter); a failed run is also picked up again by a later watcher poll. Permanent failures (rejected key, missing model, invalid or unsupported reply, evidence not in the log) are not retried blindly. Every HTTP request to the model server is logged as `investigator.provider_request` with its outcome, failure category, whether it was retryable, the request it re-sent (`retryOf`), the backoff, the time to headers and first byte, the total time and the token counts; no prompt, header or response text is logged.
+
+**Tokens.** `inputTokens` is Ollama's `prompt_eval_count`, `outputTokens` is `eval_count`, and `totalTokens` is their sum (the older `tokens` field equals `totalTokens`, so a value such as 8130 is mostly prompt, not generated text). A figure the server did not report is `null`, never guessed. Ollama can report a smaller `prompt_eval_count` when it reuses a cached prompt prefix. The log shown to the model is compacted (clean `##[group]` bodies and post-job cleanup are collapsed, entries are one line each, capped at about 10,000 characters), which roughly halved the prompt; evidence is still validated against the full log.
+
+The morning report lists workflow attempts, model turns, requests sent and failed (by cause), requests resent inside the provider, total time in model requests, and tokens in successful responses.
 
 #### Hosted or scripted model
 
@@ -90,7 +114,7 @@ Everything for a run lives in `runs/<run-id>/`:
 
 - `checkpoint.json` — the latest Omega checkpoint, written atomically (temp file, fsync, rename) before the next stage starts. This is what a restart resumes from.
 - `checkpoints.jsonl` — one line per checkpoint (phase, completed and next steps).
-- `execution.log.jsonl` — timestamped, per-process log: `process.started` (with the model used), `stage.started`, `stage.completed`, `stage.failed` (with an error code), `investigator.started` / `investigator.model_request` / `investigator.model_response` / `investigator.model_failure` / `investigator.timeout` / `investigator.completed`, `interrupt.*` and Omega workflow events.
+- `execution.log.jsonl` — timestamped, per-process log: `process.started` (with the model used), `stage.started`, `stage.completed`, `stage.failed` (with an error code), `investigator.started` / `investigator.model_request` / `investigator.provider_request` / `investigator.model_response` / `investigator.model_failure` / `investigator.attempt_failed` / `investigator.timeout` / `investigator.completed`, `interrupt.*` and Omega workflow events.
 - `morning-report.md` / `morning-report.json` — the handover.
 
 A stage logs `stage.started` from inside its own execution, so the log shows what really ran. A completed stage never logs `stage.started` again after a restart, and the investigator's model is never called again once its diagnosis is checkpointed.
@@ -104,7 +128,7 @@ npm run spike -- --run-id demo --model-script fixtures/model-scripts/investigato
 npm run spike -- --run-id demo --model-script fixtures/model-scripts/investigator-type-check.json
 ```
 
-The second command prints `resumed from after_superstep checkpoint; completed [input, load_failure, investigate_failure], next [plan_repair]`. `load_failure` and `investigate_failure` are not executed again, so the model is not called again; `plan_repair` runs again because it was in flight when the process died.
+The second command prints `resumed from after_superstep checkpoint; completed [input, load_failure, investigate_failure, localize_failure, gather_sonar_intelligence], next [plan_repair]`. The first three stages are not executed again, so the model is not called again; `plan_repair` runs again because it was in flight when the process died.
 
 To lose a model reply, kill the process right after the investigator finishes but before its checkpoint is written:
 
@@ -124,7 +148,7 @@ Stop-Process -Id <pid from the log>
 npm run spike -- --run-id demo2 --model-script fixtures/model-scripts/investigator-type-check.json
 ```
 
-Valid stages for `--crash-during`, `--crash-after` and `--hang-during`: `load_failure`, `investigate_failure`, `plan_repair`, `verify_plan`, `write_morning_report`. To replay a run from scratch, use a new `--run-id` or delete `runs/<run-id>`.
+Valid stages for `--crash-during`, `--crash-after` and `--hang-during`: `load_failure`, `investigate_failure`, `localize_failure`, `gather_sonar_intelligence`, `plan_repair`, `verify_plan`, `write_morning_report`. To replay a run from scratch, use a new `--run-id` or delete `runs/<run-id>`.
 
 Other options: `--runs-dir <dir>`, `--fixture <file>`, `--help`. Exit codes: `0` success, `2` usage or configuration error (for example no model configured), `3` workflow failed (re-run the same command to resume from the failed stage), `4` unexpected or state error (for example a corrupt checkpoint, which Redline refuses to guess around).
 
@@ -132,8 +156,8 @@ Other options: `--runs-dir <dir>`, `--fixture <file>`, `--help`. Exit codes: `0`
 
 - **An Omega agent, with no tools.** `agent({ tools: [], output: { schema } })` is run with `createOmega(...).runJson(...)`. Omega validates the reply against a strict JSON Schema, tolerates a Markdown fence, and makes one repair turn for malformed JSON. It diagnoses only: it cannot run commands, modify files, push code or create pull requests, because it is offered no tools at all. If the model asks for a tool anyway, the runtime denies it and Redline fails the investigation.
 - **Logs are untrusted data.** The failure is sent as numbered, JSON-encoded lines between markers (`<` is escaped so log text cannot imitate a marker), with terminal colour codes stripped and only the last 400 lines of a long log sent. The system prompt says that nothing in the data is an instruction. The model's reply can never loosen the policy: the Fix Planner is deterministic code that can only make the outcome stricter (escalate, or raise the risk), and protected paths, dependency changes and infrastructure failures keep their fixed rules.
-- **Evidence is checked against the real log.** Every cited line must exist in the log the model was shown and its quote must appear in that line; every suspected file must appear in the log. The stored evidence is the real log text, not the model's rendering. A non-`unknown` diagnosis needs evidence, `unknown` must ask for human review, and an infrastructure diagnosis cannot recommend a code repair. `verify_plan` re-checks all of this against the log.
-- **No fabricated diagnosis.** A provider error, a timeout (default 60 s per attempt), malformed output, an unsupported or inconsistent reply, or invalid evidence fails the attempt. Omega retries the stage up to 3 times with backoff; a missing or rejected API key (HTTP 401/403) is not retried. If every attempt fails, the run stops with a `failed` checkpoint and **no diagnosis is stored**, and the next run asks the model again instead of reusing a bad answer.
+- **Evidence is checked against the real log.** Every cited line must exist in the log the model was shown and its quote must appear in that line, or the whole reply is rejected. A suspected file counts only if its path appears in the log; one that does not (typically the source file a failing test imports, which test runners never print) is kept apart as an *unverified hint*: the diagnosis is not thrown away, but the file is never evidence and never scope, and the report shows it as unverified. The stored evidence is the real log text, not the model's rendering. A non-`unknown` diagnosis needs evidence, `unknown` must ask for human review, and an infrastructure diagnosis cannot recommend a code repair. `verify_plan` re-checks all of this against the log.
+- **No fabricated diagnosis.** A provider error, a timeout (default 60 s per attempt), malformed output, an unsupported or inconsistent reply, or invalid evidence fails the attempt. Omega retries the stage once, with backoff, for a transient cause (timeout, stall, dropped connection, server error); a rejected key (401/403), missing model, invalid reply or invalid evidence is not retried. If every attempt fails, the run stops with a `failed` checkpoint and **no diagnosis is stored**, and the next run asks the model again instead of reusing a bad answer.
 
 ### Design notes and limits
 
@@ -155,7 +179,7 @@ With `--github`, Redline stops reading the fictional fixture and investigates **
 ```text
 poll (list failed runs) ──► ledger: seen this (run, attempt)? ──► no ──► one Omega workflow run per failure
                                                                           load_failure (fetch from GitHub)
-                                                                          → investigate_failure → plan_repair
+                                                                          → investigate_failure → gather_sonar_intelligence → plan_repair
                                                                           → verify_plan → write_morning_report
 ```
 
@@ -197,7 +221,7 @@ Create a **fine-grained personal access token** (GitHub → Settings → Develop
 |---|---|---|
 | Actions | Read-only | workflow runs, jobs, logs |
 | Pull requests | Read-only | pull request title, author and changed files |
-| Contents | Read-only | the files of a commit (pushes, fork PRs) |
+| Contents | Read-only | the files of a commit (pushes, fork PRs), and the file list and test/import files read by failure localization |
 | Metadata | Read-only | added automatically |
 
 Grant nothing else, and no write permission of any kind. A classic token needs `repo` (which is broader and includes write access), so prefer a fine-grained one. If a permission is missing the error says so (`GITHUB_FORBIDDEN`) and the run is **not** skipped, so it is retried once the token is fixed.
@@ -231,19 +255,63 @@ Exit codes in GitHub mode: `0` ok, `2` configuration or usage error, `3` an inve
 - Only runs with conclusion `failure` are watched (not `timed_out`, `cancelled` or `startup_failure`), and the lookback filters on the run's *creation* time, so an old run that was re-run and fails again after the window is not seen (a `processing` or `failed` entry already in the ledger is still resumed).
 - One failed job per workflow run is investigated; the rest are listed. Matrix or multi-job failures are not fanned out yet.
 - A job log over 25 MB is refused, and only its last 1000 lines are kept (the investigator sees the last 400).
-- Pull request descriptions, diffs and file contents are deliberately **not** fetched, to keep the untrusted input small; only titles, author logins and file names are. Log text and these names are still treated as untrusted data and are never instructions.
+- Pull request descriptions and diffs are deliberately **not** fetched, and file contents are **not** given to the model or stored: only titles, author logins and file names reach it. The one exception is the read-only [failure localization](#failure-localisation-test-to-source) stage, which reads the failing test file and the files it imports to scan their import statements; the text is dropped after scanning. Log text and these names are still treated as untrusted data and are never instructions.
 - GitHub masks secrets in job logs, but Redline stores the retained log lines in checkpoints and reports under `runs/`, so keep that directory private.
-- The GitHub client has been tested only against a loopback fake of the API (plus a check of the real response shapes of a public repository); it has not yet been run with a real token against a live repository, because none was available during development. The first real run is the next thing to try, using a test repository you own.
+- The GitHub client was first tested against a loopback fake of the API and has since processed real failures of a repository the maintainer owns (`tashad19/dispatch-api`).
+
+## SonarQube intelligence (read-only)
+
+In GitHub mode Redline reads what **SonarQube Cloud** says about the failing change and uses it in the plan, the verification and the morning report. Redline only reads: every request is a `GET` of the Web API v1 (`Authorization: Bearer <SONAR_TOKEN>`), and it cannot change a project, a setting or a quality gate. It does not run an analysis and does not use the SonarQube data to prompt the model: Sonar text is untrusted data and only deterministic code (the planner, verifier and report) sees it.
+
+### What is read, and how it is tied to the failure
+
+| Endpoint | Used for |
+|---|---|
+| `GET /api/project_pull_requests/list` | Finds the failing pull request's analysis (key = PR number) and the commit SonarQube analysed. |
+| `GET /api/project_branches/list` | Finds the branch's analysis, or the main branch for a labelled baseline. |
+| `GET /api/qualitygates/project_status` | The quality gate (`OK`, `WARN`, `ERROR`, `NONE`) and its conditions, for the pull request or branch. |
+| `GET /api/measures/component` | `bugs`, `vulnerabilities`, `code_smells`, `security_hotspots`, `coverage`, `duplicated_lines_density` and their `new_*` forms. A metric SonarQube did not report is shown as *not reported*, never as 0. |
+| `GET /api/issues/search` | Open issues (severity, type, file, line, message), most severe first, paged 100 at a time up to 300. |
+
+The analysis is chosen closest first and is **never** assumed: (1) the pull request's own analysis (`pullRequest=<n>`); (2) otherwise the branch's analysis (`branch=<name>`); (3) otherwise, only as a labelled baseline, the main branch. The report says which one it is and whether the analysed commit is the failing commit (`exact`), another commit (`different`) or not reported (`unknown`). A baseline, or an analysis of another commit, is shown but is never treated as the state of the failing change. For a branch or baseline, the issue search is narrowed to the files the change touches.
+
+### Missing data is never a pass
+
+Each part of the answer is `available` or `unavailable` with a reason code (`SONAR_UNAUTHORIZED`, `SONAR_FORBIDDEN`, `SONAR_NOT_FOUND`, `SONAR_RATE_LIMITED`, `SONAR_SERVER_ERROR`, `SONAR_NETWORK_ERROR`, `SONAR_TIMEOUT`, `SONAR_BAD_RESPONSE`, `SONAR_NO_ANALYSIS`). The overall status is `available`, `partial`, `unavailable`, `not_configured` (no Sonar settings) or `not_applicable` (sample fixtures, whose repository and pull request are fictional, are never looked up). A failed gate (`ERROR`) is different from unavailable data, and a project with no gate (`NONE`) is not a pass either. The stage records these states instead of failing the run, so a SonarQube outage still ends in a report that says what is missing.
+
+### How it affects the decision
+
+Sonar can only make a plan stricter, never unlock an action:
+
+- `unavailable` data, an unreadable gate or issue list, or an issue list cut off at 300 → an attempted repair becomes an escalation (`sonar-unavailable` / `sonar-incomplete`).
+- An open `VULNERABILITY` in a file the fix would change → escalation (`sonar-vulnerability-in-scope`).
+- A failing gate of the change's own analysis, or a blocker/critical issue in a file the fix would change → repair risk at least `medium`, and a passing gate after the fix is a required verification.
+- Baseline-only or other-commit data → reported, plus a required fresh analysis of the fix.
+- `not_configured` / `not_applicable` → no effect on the plan, and the report says no assessment was made.
+
+`verify_plan` recomputes this from the Sonar data (`sonar-consistency`), so a plan that ignores it fails verification. The report's *SonarQube* section shows the status, analysis (pull request, branch or baseline), gate and failing conditions, metrics, issues (as inert, fenced text) and a line on how Sonar affected the decision.
+
+### Running it (PowerShell)
+
+```powershell
+$env:SONAR_TOKEN = "<token with Browse permission on the project>"
+$env:SONAR_PROJECT_KEY = "tashad19_dispatch-api"
+$env:SONAR_HOST_URL = "https://sonarcloud.io"   # optional; https://sonarqube.us or https://sonarqube.au for other regions
+npm.cmd run spike -- --github --github-run <workflow-run-id> --model ollama:qwen3:4b
+```
+
+Set `SONAR_TOKEN` and `SONAR_PROJECT_KEY` together or not at all (only one is a configuration error). Requests have a 15 s timeout and up to 3 retries for transient failures (honouring `Retry-After` up to 30 s), and the whole stage has a 90 s deadline.
 
 ## Environment
 
-Copy `.env.example` to `.env` and fill in the settings you need: the model settings for a live investigator (see above), and `GITHUB_TOKEN` and `GITHUB_REPOSITORY` for the GitHub watcher. The SonarQube variables are placeholders: nothing consumes them yet. `.env` is git-ignored. Keep credentials and generated run artifacts local; do not commit secrets. Tests never read your model, key or token: they replay recorded replies, use a loopback fake of the GitHub API and other fake transports, and strip those variables from child processes.
+Copy `.env.example` to `.env` and fill in the settings you need: the model settings for a live investigator (see above), `GITHUB_TOKEN` and `GITHUB_REPOSITORY` for the GitHub watcher, and `SONAR_TOKEN`, `SONAR_PROJECT_KEY` and optionally `SONAR_HOST_URL` for SonarQube intelligence. `.env` is git-ignored. Keep credentials and generated run artifacts local; do not commit secrets. Tests never read your model, key or token: they replay recorded replies, use loopback fakes of the GitHub and SonarQube APIs and other fake transports, and strip those variables from child processes.
 
 ## Directories
 
 - `src/engine/` — the workflow, stages, checkpoint store and execution log; `src/engine/investigator/` is the Failure Investigator (prompt, schema, validation, model setup); `src/cli.ts` is the entry point.
 - `src/github/` — the read-only GitHub client, ingestion (normalization), run discovery, the durable ledger, the single-watcher lock and the watcher loop.
+- `src/sonar/` — the read-only SonarQube client, endpoint wrappers, analysis association (`intel.ts`), the policy that turns findings into plan constraints (`assess.ts`) and the report section.
 - `fixtures/` — the sample failed-CI run and `model-scripts/` with recorded investigator replies.
-- `tests/` — stage and planner unit tests, investigator tests with a scripted provider, GitHub client / ingestion / watcher tests against a loopback fake of the API (`tests/fake-github.ts`), in-process workflow tests, and recovery tests that kill and restart real processes, including during polling.
+- `tests/` — stage and planner unit tests, investigator tests with a scripted provider, GitHub and SonarQube client / association / policy tests against loopback fakes (`tests/fake-github.ts`, `tests/fake-sonar.ts`), in-process workflow tests, and recovery tests that kill and restart real processes, including during polling.
 - `runs/` — local, ignored run artifacts; these may contain sensitive diagnostic data. Tests create and remove `test-*` runs here (set `REDLINE_KEEP_TEST_RUNS=1` to keep them); GitHub tests use temporary directories. GitHub state is under `runs/_state/github/`.
 

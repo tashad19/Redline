@@ -62,7 +62,7 @@ describe("github mode: one poll", { concurrency: 4 }, () => {
     const first = await runCli(baseArgs(dir), githubEnv(fake));
     assert.equal(first.code, 0, first.stderr);
     assert.match(first.stdout, /repository: acme\/widgets/);
-    assert.match(first.stdout, /\[investigator\] Investigator started\./);
+    assert.match(first.stdout, /\[investigator\] Investigator started \(attempt deadline/);
     assert.match(first.stdout, /\[watch\] \d{4}-\d\d-\d\dT[\d:.]+Z run 1001 attempt 1: fix_plan_verified/);
     assert.match(first.stdout, /summary: 1 completed, 0 skipped, 0 failed; 0 already handled/);
 

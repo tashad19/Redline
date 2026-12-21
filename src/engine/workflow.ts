@@ -12,13 +12,18 @@ import {
 import type { AgentWorkflow, AgentWorkflowStreamEventHandler, JsonObject, JsonValue, ToolDefinition } from "@future-agi/omega-core";
 import { StageError, describeError, githubStageError, isRetryableIngestFailure, isRetryableInvestigatorFailure } from "./errors.ts";
 import { writeFileAtomic } from "./fs-util.ts";
-import { parseFailedCiRun, parseFailureInput, parseInvestigation, parseRepairPlan, parseVerification } from "./guards.ts";
-import { investigate } from "./investigator/investigator.ts";
+import { parseFailedCiRun, parseFailureInput, parseInvestigation, parseLocalization, parseRepairPlan, parseSonarIntelligence, parseVerification } from "./guards.ts";
+import { investigate, type InvestigatorProgress } from "./investigator/investigator.ts";
 import { MAX_TIMEOUT_MS, type InvestigatorSettings } from "./investigator/model.ts";
 import { ExecutionLog, summarizeHistory } from "./log.ts";
 import { buildMorningReport, loadFailure, planRepair, verifyPlan } from "./stages.ts";
 import type { GitHubClient } from "../github/client.ts";
 import { ingestGitHubFailure } from "../github/ingest.ts";
+import { gatherSonarIntelligence, notApplicable, notConfigured, type SonarContext } from "../sonar/intel.ts";
+import type { SonarIntelligence } from "../sonar/types.ts";
+import { GitHubRepositoryReader } from "../localize/github-reader.ts";
+import { localizationNotApplicable, localizationUnavailable, localizeFailure } from "../localize/localize.ts";
+import type { Localization, RepositoryReader } from "../localize/types.ts";
 import type { FailedCiRun, FailureInput, StageName } from "./types.ts";
 
 /** Test and demo hooks for simulating trouble inside a stage. They never change what a stage computes. */
@@ -40,18 +45,41 @@ export type EngineContext = {
   investigator: InvestigatorSettings;
   /** Read-only GitHub access for a run whose failure comes from GitHub. Never stored in a checkpoint. */
   github?: GitHubClient;
-  onInvestigatorProgress?: (event: string) => void;
+  /** Read-only SonarQube access. Without it the Sonar stage records `not_configured`. Never stored in a checkpoint. */
+  sonar?: SonarContext;
+  /**
+   * Read-only access to the failing repository, for test-to-source localization. Defaults to the GitHub client's own read access
+   * (`GitHubRepositoryReader`); a test can supply an in-memory repository. Never stored in a checkpoint.
+   */
+  repository?: RepositoryReader;
+  onInvestigatorProgress?: InvestigatorProgress;
   hooks?: StageHooks;
   now?: () => Date;
 };
 
 export const WORKFLOW_ID = "redline-engine-spike";
 
-/** Omega runs a failed investigation again, with backoff, up to this many attempts in total. */
-export const INVESTIGATOR_MAX_ATTEMPTS = 3;
+/**
+ * How often one investigation can be tried, in layers that multiply, so each is kept small:
+ *  1. inside the provider, Omega resends a stalled stream once and retries a transport error `OLLAMA_TRANSPORT_RETRIES` time.
+ *     Omega's runtime retry layer (`modelRetry`) skips an error that layer already retried, so it adds no requests;
+ *  2. the investigator's own repair turn re-asks once about a reply that is not valid JSON (it sends the validation error back);
+ *  3. here, the workflow runs the whole attempt again, once, but only for a cause that can clear by itself (a slow or stalled
+ *     model, a dropped connection, a server error). A rejected key, a missing model, an invalid reply, evidence that is not in
+ *     the log, a refusal or a tool call fail the same way again, so they are not retried here. The watcher still resumes a
+ *     failed run on a later poll, which is a visible, bounded retry rather than a blind one.
+ * Each investigation attempt is also bounded by the investigator deadline (`REDLINE_INVESTIGATOR_TIMEOUT_MS`).
+ */
+export const INVESTIGATOR_MAX_ATTEMPTS = 2;
 // Fixed, and longer than any configurable investigator timeout: a checkpoint is only resumable by an identical graph, and the
 // investigator enforces its own, configurable, deadline well inside this one.
 const INVESTIGATOR_STEP_TIMEOUT_MS = MAX_TIMEOUT_MS + 30_000;
+/** Every SonarQube request of the intelligence stage must finish within this; each also has its own deadline and bounded retries. */
+export const SONAR_STAGE_DEADLINE_MS = 90_000;
+const SONAR_STEP_TIMEOUT_MS = SONAR_STAGE_DEADLINE_MS + 30_000;
+/** Every repository request of the localization stage must finish within this; each also has its own deadline and bounded retries. */
+export const LOCALIZE_STAGE_DEADLINE_MS = 90_000;
+const LOCALIZE_STEP_TIMEOUT_MS = LOCALIZE_STAGE_DEADLINE_MS + 30_000;
 
 async function applyInterrupt(ctx: EngineContext, stage: StageName, point: "start" | "end"): Promise<void> {
   const interrupt = ctx.hooks?.interrupt;
@@ -108,6 +136,58 @@ async function loadFailureFrom(ctx: EngineContext, input: FailureInput): Promise
   });
 }
 
+/**
+ * Stage 3: which changed files a failing test imports, read-only and deterministic (no model). Sample data is never looked up. A
+ * repository that cannot be read becomes an explicit `unavailable` result, not a failed stage and not "nothing is related".
+ */
+async function localizationFor(ctx: EngineContext, failure: FailedCiRun): Promise<Localization> {
+  if (failure.source.kind === "fixture" && ctx.repository === undefined) return localizationNotApplicable(failure);
+  const reader =
+    ctx.repository ??
+    (ctx.github === undefined
+      ? undefined
+      : new GitHubRepositoryReader(
+          ctx.github.scoped({
+            signal: AbortSignal.timeout(LOCALIZE_STAGE_DEADLINE_MS),
+            observer: (event) => ctx.log.write("github.request", { ...event })
+          }),
+          failure.repository
+        ));
+  if (reader === undefined) return localizationUnavailable(failure, "no repository access is configured for this run");
+  const result = await localizeFailure(failure, reader);
+  ctx.log.write("localize.completed", {
+    status: result.status,
+    reason: result.reason,
+    failingTests: result.failingTests.length,
+    candidates: result.candidates.length,
+    confirmed: result.candidates.filter((candidate) => candidate.confirmed).length,
+    filesRead: result.limits.filesRead
+  });
+  return result;
+}
+
+/**
+ * Stage 3: what SonarQube says about this failure, read-only. Sample data is never looked up, and a SonarQube problem becomes an
+ * explicit status in the result instead of a failed stage, so the run still ends in a report that says what is missing.
+ */
+async function sonarIntelligenceFor(ctx: EngineContext, failure: FailedCiRun): Promise<SonarIntelligence> {
+  if (failure.source.kind === "fixture") return notApplicable(failure);
+  if (ctx.sonar === undefined) return notConfigured(failure);
+  const result = await gatherSonarIntelligence(failure, ctx.sonar, {
+    ...(ctx.now ? { now: ctx.now } : {}),
+    log: (event, data) => ctx.log.write(event, data),
+    signal: AbortSignal.timeout(SONAR_STAGE_DEADLINE_MS)
+  });
+  ctx.log.write("sonar.completed", {
+    status: result.status,
+    reasonCode: result.reasonCode,
+    scope: result.analysis?.scope ?? null,
+    commitMatch: result.analysis?.commitMatch ?? null,
+    gate: result.qualityGate?.state === "available" ? result.qualityGate.data.status : null
+  });
+  return result;
+}
+
 export function createStageTools(ctx: EngineContext): ToolDefinition[] {
   const now = ctx.now ?? (() => new Date());
   return [
@@ -126,37 +206,60 @@ export function createStageTools(ctx: EngineContext): ToolDefinition[] {
         instrument(ctx, "investigate_failure", () =>
           investigate(parseFailedCiRun("investigate_failure", failure), ctx.investigator, (event, data) => {
             ctx.log.write(event, data);
-            ctx.onInvestigatorProgress?.(event);
+            ctx.onInvestigatorProgress?.(event, data);
           })
+        )
+    }),
+    tool({
+      name: "localize_failure",
+      description: "Read-only, deterministic: which files changed by the change are imported by the failing tests, from the repository's own import statements.",
+      inputSchema: schema({ failure: "object" }),
+      execute: ({ failure }: { failure: JsonValue }) =>
+        instrument(ctx, "localize_failure", () => localizationFor(ctx, parseFailedCiRun("localize_failure", failure)) as Promise<JsonValue>)
+    }),
+    tool({
+      name: "gather_sonar_intelligence",
+      description: "Read-only SonarQube findings for the failing commit or pull request, or an explicit statement that none are available.",
+      inputSchema: schema({ failure: "object" }),
+      execute: ({ failure }: { failure: JsonValue }) =>
+        instrument(ctx, "gather_sonar_intelligence", () =>
+          sonarIntelligenceFor(ctx, parseFailedCiRun("gather_sonar_intelligence", failure)) as Promise<JsonValue>
         )
     }),
     tool({
       name: "plan_repair",
       description: "Produce a structured, policy-checked repair plan.",
-      inputSchema: schema({ failure: "object", investigation: "object" }),
-      execute: ({ failure, investigation }: { failure: JsonValue; investigation: JsonValue }) =>
+      inputSchema: schema({ failure: "object", investigation: "object", sonar: "object", localization: "object" }),
+      execute: ({ failure, investigation, sonar, localization }: { failure: JsonValue; investigation: JsonValue; sonar: JsonValue; localization: JsonValue }) =>
         instrument(ctx, "plan_repair", () =>
-          planRepair(parseFailedCiRun("plan_repair", failure), parseInvestigation("plan_repair", investigation))
+          planRepair(
+            parseFailedCiRun("plan_repair", failure),
+            parseInvestigation("plan_repair", investigation),
+            parseSonarIntelligence("plan_repair", sonar),
+            parseLocalization("plan_repair", localization)
+          )
         )
     }),
     tool({
       name: "verify_plan",
-      description: "Dry-run verification of the repair plan against the evidence and the trust boundary.",
-      inputSchema: schema({ failure: "object", investigation: "object", plan: "object" }),
-      execute: ({ failure, investigation, plan }: { failure: JsonValue; investigation: JsonValue; plan: JsonValue }) =>
+      description: "Dry-run verification of the repair plan against the evidence, SonarQube's findings, the localization and the trust boundary.",
+      inputSchema: schema({ failure: "object", investigation: "object", plan: "object", sonar: "object", localization: "object" }),
+      execute: ({ failure, investigation, plan, sonar, localization }: { failure: JsonValue; investigation: JsonValue; plan: JsonValue; sonar: JsonValue; localization: JsonValue }) =>
         instrument(ctx, "verify_plan", () =>
           verifyPlan(
             parseFailedCiRun("verify_plan", failure),
             parseInvestigation("verify_plan", investigation),
-            parseRepairPlan("verify_plan", plan)
+            parseRepairPlan("verify_plan", plan),
+            parseSonarIntelligence("verify_plan", sonar),
+            parseLocalization("verify_plan", localization)
           )
         )
     }),
     tool({
       name: "write_morning_report",
       description: "Write the morning handover report. Rewriting it is idempotent.",
-      inputSchema: schema({ failure: "object", investigation: "object", plan: "object", verification: "object" }),
-      execute: (input: { failure: JsonValue; investigation: JsonValue; plan: JsonValue; verification: JsonValue }) =>
+      inputSchema: schema({ failure: "object", investigation: "object", sonar: "object", localization: "object", plan: "object", verification: "object" }),
+      execute: (input: { failure: JsonValue; investigation: JsonValue; sonar: JsonValue; localization: JsonValue; plan: JsonValue; verification: JsonValue }) =>
         instrument(ctx, "write_morning_report", () => {
           const stage = "write_morning_report";
           const markdownPath = join(ctx.runDir, "morning-report.md");
@@ -164,6 +267,8 @@ export function createStageTools(ctx: EngineContext): ToolDefinition[] {
             runId: ctx.runId,
             failure: parseFailedCiRun(stage, input.failure),
             investigation: parseInvestigation(stage, input.investigation),
+            sonar: parseSonarIntelligence(stage, input.sonar),
+            localization: parseLocalization(stage, input.localization),
             plan: parseRepairPlan(stage, input.plan),
             verification: parseVerification(stage, input.verification),
             history: summarizeHistory(ctx.log.read()),
@@ -183,7 +288,7 @@ export function buildWorkflow(): AgentWorkflow {
   return defineWorkflow({
     id: WORKFLOW_ID,
     name: "Redline engine spike",
-    description: "Load a failed CI run, investigate it with an Omega agent, plan a repair, verify the plan and write a morning report.",
+    description: "Load a failed CI run, investigate it with an Omega agent, relate the failing tests to the changed files, read SonarQube's findings, plan a repair, verify the plan and write a morning report.",
     steps: [
       inputStep(),
       // Reading a file can fail transiently, and so can GitHub (its client has its own bounded retries on top). Validation errors
@@ -193,21 +298,46 @@ export function buildWorkflow(): AgentWorkflow {
         arguments: { source: "{{input.source}}" },
         retry: { maxAttempts: 2, backoffMs: 25, retryOn: isRetryableIngestFailure }
       }),
-      // The Failure Investigator. A provider error, timeout, malformed reply or unsupported diagnosis fails the attempt, and
-      // Omega asks again with backoff. A missing model or key is not retried. A reply that never validates leaves a failed
-      // checkpoint and no diagnosis, so a resume asks the model again rather than reusing a bad answer.
+      // The Failure Investigator. A transient failure (a slow or stalled model, a dropped connection, a server error) fails the
+      // attempt and Omega asks again once, after a jittered, exponentially growing wait. A permanent one (see
+      // INVESTIGATOR_MAX_ATTEMPTS) is not retried. A reply that never validates leaves a failed checkpoint and no diagnosis, so a
+      // resume asks the model again rather than reusing a bad answer.
       toolStep("investigate_failure", "investigate_failure", {
         arguments: { failure: "{{nodes.load_failure.content}}" },
-        retry: { maxAttempts: INVESTIGATOR_MAX_ATTEMPTS, backoffMs: 250, backoffFactor: 2, jitter: false, retryOn: isRetryableInvestigatorFailure },
+        retry: {
+          maxAttempts: INVESTIGATOR_MAX_ATTEMPTS,
+          backoffMs: 2_000,
+          backoffFactor: 2,
+          maxIntervalMs: 15_000,
+          jitter: true,
+          retryOn: isRetryableInvestigatorFailure
+        },
         config: { timeoutMs: INVESTIGATOR_STEP_TIMEOUT_MS }
       }),
+      toolStep("localize_failure", "localize_failure", {
+        arguments: { failure: "{{nodes.load_failure.content}}" },
+        // No retry: the GitHub client retries transient failures itself, and what it cannot read is recorded as unavailable.
+        config: { timeoutMs: LOCALIZE_STEP_TIMEOUT_MS }
+      }),
+      toolStep("gather_sonar_intelligence", "gather_sonar_intelligence", {
+        arguments: { failure: "{{nodes.load_failure.content}}" },
+        // No retry: the client retries transient failures itself, and what it cannot get is recorded as unavailable, not thrown.
+        config: { timeoutMs: SONAR_STEP_TIMEOUT_MS }
+      }),
       toolStep("plan_repair", "plan_repair", {
-        arguments: { failure: "{{nodes.load_failure.content}}", investigation: "{{nodes.investigate_failure.content}}" }
+        arguments: {
+          failure: "{{nodes.load_failure.content}}",
+          investigation: "{{nodes.investigate_failure.content}}",
+          sonar: "{{nodes.gather_sonar_intelligence.content}}",
+          localization: "{{nodes.localize_failure.content}}"
+        }
       }),
       toolStep("verify_plan", "verify_plan", {
         arguments: {
           failure: "{{nodes.load_failure.content}}",
           investigation: "{{nodes.investigate_failure.content}}",
+          sonar: "{{nodes.gather_sonar_intelligence.content}}",
+          localization: "{{nodes.localize_failure.content}}",
           plan: "{{nodes.plan_repair.content}}"
         }
       }),
@@ -215,6 +345,8 @@ export function buildWorkflow(): AgentWorkflow {
         arguments: {
           failure: "{{nodes.load_failure.content}}",
           investigation: "{{nodes.investigate_failure.content}}",
+          sonar: "{{nodes.gather_sonar_intelligence.content}}",
+          localization: "{{nodes.localize_failure.content}}",
           plan: "{{nodes.plan_repair.content}}",
           verification: "{{nodes.verify_plan.content}}"
         }

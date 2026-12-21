@@ -1,9 +1,11 @@
 import { join } from "node:path";
 import { describeError, uninvestigableCode } from "../engine/errors.ts";
+import type { InvestigatorProgress } from "../engine/investigator/investigator.ts";
 import type { InvestigatorSettings } from "../engine/investigator/model.ts";
 import { ExecutionLog } from "../engine/log.ts";
 import { runOrResume } from "../engine/run.ts";
 import type { StageHooks } from "../engine/workflow.ts";
+import type { SonarContext } from "../sonar/intel.ts";
 import { GitHubApiError, type GitHubClient } from "./client.ts";
 import { getRun, listFailedRuns, type FailedRunCandidate } from "./discover.ts";
 import { DEFAULT_MAX_FAILURES, GitHubLedger, ledgerKey, ledgerPath, stateDirectory } from "./ledger.ts";
@@ -20,6 +22,8 @@ export type WatcherOptions = {
   runsDir: string;
   client: GitHubClient;
   investigator: InvestigatorSettings;
+  /** Read-only SonarQube access, passed to every investigation. Without it a report says SonarQube was not configured. */
+  sonar?: SonarContext;
   lookbackHours?: number;
   maxRunsPerPoll?: number;
   maxFailures?: number;
@@ -28,7 +32,7 @@ export type WatcherOptions = {
   now?: () => Date;
   /** One human-readable line per notable event, for the terminal. */
   onProgress?: (message: string) => void;
-  onInvestigatorProgress?: (event: string) => void;
+  onInvestigatorProgress?: InvestigatorProgress;
   /** Stops the loop between polls and between runs. A run already in flight finishes: its checkpoints make stopping it safe anyway. */
   signal?: AbortSignal;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -129,6 +133,7 @@ export class GitHubWatcher {
         github: { repository, runId: candidate.runId, attempt: candidate.attempt },
         githubClient: this.#client,
         investigator: this.#options.investigator,
+        ...(this.#options.sonar ? { sonar: this.#options.sonar } : {}),
         ...(this.#options.onInvestigatorProgress ? { onInvestigatorProgress: this.#options.onInvestigatorProgress } : {}),
         ...(this.#options.hooks ? { hooks: this.#options.hooks } : {}),
         ...(this.#options.now ? { now: this.#options.now } : {})

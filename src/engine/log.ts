@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
-import type { RunHistory } from "./types.ts";
+import type { InvestigatorHistory, RunHistory } from "./types.ts";
 
 export type LogRecord = {
   ts: string;
@@ -43,6 +43,26 @@ export function readLog(path: string): LogRecord[] {
   return records;
 }
 
+function tally(causes: readonly string[]): { cause: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const cause of causes) counts.set(cause, (counts.get(cause) ?? 0) + 1);
+  return [...counts.entries()].map(([cause, count]) => ({ cause, count })).sort((a, b) => b.count - a.count || a.cause.localeCompare(b.cause));
+}
+
+const whole = (value: unknown): number | null => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null);
+
+/** Adds a field over every record; one that did not report it makes the sum unknown rather than low. */
+function sumField(records: readonly LogRecord[], field: string): number | null {
+  if (records.length === 0) return null;
+  let sum = 0;
+  for (const record of records) {
+    const value = whole(record[field]);
+    if (value === null) return null;
+    sum += value;
+  }
+  return sum;
+}
+
 export function summarizeHistory(records: readonly LogRecord[]): RunHistory {
   const started = new Map<string, number>();
   const completed = new Map<string, number>();
@@ -63,5 +83,24 @@ export function summarizeHistory(records: readonly LogRecord[]): RunHistory {
   const reexecutedStages = [...started.entries()]
     .filter(([stage, count]) => count > (completed.get(stage) ?? 0) && count > 1)
     .map(([stage]) => stage);
-  return { processes, resumes, reexecutedStages, investigatorModelCalls };
+
+  // The investigator's cost, counted at each layer: workflow attempts, model turns, and the HTTP requests inside them.
+  const requests = records.filter((record) => record.event === "investigator.provider_request");
+  const failedRequests = requests.filter((record) => record.outcome === "failed");
+  const responses = records.filter((record) => record.event === "investigator.model_response");
+  const failedAttempts = records.filter((record) => record.event === "stage.failed" && record.stage === "investigate_failure");
+  const investigator: InvestigatorHistory = {
+    workflowAttempts: started.get("investigate_failure") ?? 0,
+    failedAttempts: failedAttempts.length,
+    modelTurns: investigatorModelCalls,
+    providerRequests: requests.length > 0 ? requests.length : null,
+    failedProviderRequests: requests.length > 0 ? failedRequests.length : null,
+    providerRetries: requests.length > 0 ? requests.filter((record) => whole(record.retryOf) !== null).length : null,
+    modelLatencyMs: requests.length > 0 ? requests.reduce((sum, record) => sum + (whole(record.totalMs) ?? 0), 0) : null,
+    inputTokens: sumField(responses, "inputTokens"),
+    outputTokens: sumField(responses, "outputTokens"),
+    failedRequestsByCause: tally(failedRequests.map((record) => String(record.failureCategory ?? "unknown"))),
+    failedAttemptsByCause: tally(records.filter((record) => record.event === "investigator.attempt_failed").map((record) => String(record.category ?? "unknown")))
+  };
+  return { processes, resumes, reexecutedStages, investigatorModelCalls, investigator };
 }

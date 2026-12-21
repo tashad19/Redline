@@ -1,3 +1,5 @@
+import { isFailureCategory, isTransientCategory, type FailureCategory } from "./investigator/failure.ts";
+
 export type InvestigatorErrorCode =
   | "INVESTIGATOR_NOT_CONFIGURED"
   | "INVESTIGATOR_PROVIDER_ERROR"
@@ -52,17 +54,45 @@ export class StageError extends Error {
 
 const MAX_ERROR_TEXT = 300;
 
+/** The cause each investigator error code stands for when the caller does not name a more precise one. */
+const DEFAULT_CATEGORY: Record<InvestigatorErrorCode, FailureCategory> = {
+  INVESTIGATOR_NOT_CONFIGURED: "auth",
+  INVESTIGATOR_PROVIDER_ERROR: "unknown",
+  INVESTIGATOR_TIMEOUT: "attempt_deadline",
+  INVESTIGATOR_MALFORMED_OUTPUT: "invalid_output",
+  INVESTIGATOR_UNSUPPORTED_RESPONSE: "unsupported_response",
+  INVESTIGATOR_INVALID_EVIDENCE: "invalid_evidence",
+  INVESTIGATOR_UNEXPECTED_TOOL_CALL: "tool_call"
+};
+
+const CATEGORY_TAG = /INVESTIGATOR_[A-Z_]+: \[([a-z_]+)\]/;
+
 /**
- * Omega hands a failed tool step's error to `retryOn` as a plain `Error` with only its message, so the code is also
- * written into the message. Model and provider text is truncated: it can echo request content.
+ * Omega hands a failed tool step's error to `retryOn` as a plain `Error` with only its message, so the code and the failure
+ * category are written into the message too: `INVESTIGATOR_PROVIDER_ERROR: [first_byte_timeout] …`. Model and provider text
+ * is truncated: it can echo request content.
  */
-export function investigatorError(code: InvestigatorErrorCode, detail: string): StageError {
+export function investigatorError(code: InvestigatorErrorCode, detail: string, category: FailureCategory = DEFAULT_CATEGORY[code]): StageError {
   const text = detail.length > MAX_ERROR_TEXT ? `${detail.slice(0, MAX_ERROR_TEXT)}…` : detail;
-  return new StageError("investigate_failure", code, `${code}: ${text}`);
+  return new StageError("investigate_failure", code, `${code}: [${category}] ${text}`);
 }
 
-/** A missing key or model is a setup problem; asking the model again cannot fix it. Everything else may succeed on a new attempt. */
+/** The failure category an investigator error message carries, if it carries one. */
+export function failureCategoryOf(error: unknown): FailureCategory | undefined {
+  const tag = CATEGORY_TAG.exec(error instanceof Error ? error.message : String(error))?.[1];
+  return tag !== undefined && isFailureCategory(tag) ? tag : undefined;
+}
+
+/**
+ * Whether asking the model again can help. A stalled or slow model, a dropped connection or a server error may clear by
+ * themselves. A rejected key, a missing model, a reply that broke the schema, evidence that is not in the log, a refusal or a
+ * tool call will fail the same way again, so they are not retried here (a failed run is still resumed later by the watcher,
+ * which is a visible, bounded retry rather than a blind one). An error with no category keeps the old rule: retry unless the
+ * model is not configured.
+ */
 export function isRetryableInvestigatorFailure(error: unknown): boolean {
+  const category = failureCategoryOf(error);
+  if (category !== undefined) return isTransientCategory(category);
   const message = error instanceof Error ? error.message : String(error);
   return !message.includes("INVESTIGATOR_NOT_CONFIGURED");
 }
