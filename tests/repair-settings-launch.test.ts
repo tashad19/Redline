@@ -61,6 +61,15 @@ describe("Redline-owned Tirion settings", () => {
     assert.deepEqual(verifyTirionSettings(generated(), { editable: ["src/shipments/eta.ts"] }), []);
   });
 
+  it("pins the worker to GPT-6 Luna on Copilot instead of inheriting the user's model", () => {
+    const text = generated();
+    assert.match(text, /build = "redline-gpt-6-luna"/);
+    assert.match(text, /base_model = "gpt-6-luna"/);
+    assert.doesNotMatch(text, /claude-sonnet/);
+    assert.ok(verifyTirionSettings(text.replace('base_model = "gpt-6-luna"', 'base_model = "claude-sonnet-5.5"'), { editable: ["src/shipments/eta.ts"] }).length > 0);
+    assert.throws(() => buildTirionSettings({ provider: { ...provider(), service: "openai" }, editable: ["src/a.ts"] }), /requires the github_copilot/);
+  });
+
   it("enables hooks, sets manual permissions, disables memory, subagents and telemetry, and scopes the rules", () => {
     const doc = parseSettingsSubset(generated());
     const get = (path: string): unknown => path.split(".").reduce<unknown>((node, key) => (node as Record<string, unknown>)?.[key], doc);
@@ -171,6 +180,8 @@ describe("worker launch specification (built, never started)", () => {
     const spec = buildWorkerLaunch(launchInput());
     const at = (flag: string): string | undefined => spec.args[spec.args.indexOf(flag) + 1];
     assert.equal(at("--shell-sandbox"), "required");
+    assert.equal(at("--build-provider-profile"), "github_copilot");
+    assert.equal(at("--build-base-model"), "gpt-6-luna");
     assert.equal(at("--prompt-permission-mode"), "fail-on-ask");
     assert.equal(at("--access"), "manual");
     assert.equal(at("--format"), "jsonl");
@@ -230,6 +241,9 @@ describe("worker launch specification (built, never started)", () => {
     assert.ok(verifyLaunchSpec(without("--hooks-config")).some((p) => /hooks config/.test(p)));
     assert.ok(verifyLaunchSpec(without("--no-subagents", false)).some((p) => /--no-subagents/.test(p)));
     assert.ok(verifyLaunchSpec({ ...good, args: [...good.args, "--resume-existing"] }).some((p) => /--resume-existing/.test(p)));
+    assert.ok(verifyLaunchSpec({ ...good, args: [...good.args, "--build-base-model", "claude-sonnet-5.5"] }).some((p) => /--build-base-model/.test(p)));
+    assert.ok(verifyLaunchSpec({ ...good, args: [...good.args, "--build-base-model=claude-sonnet-5.5"] }).some((p) => /--build-base-model/.test(p)));
+    assert.ok(verifyLaunchSpec(without("--build-provider-profile")).some((p) => /--build-provider-profile/.test(p)));
     assert.ok(verifyLaunchSpec({ ...good, args: good.args.map((a) => (a === "fail-on-ask" ? "auto-approve-ask" : a)) }).some((p) => /fail-on-ask/.test(p)));
     assert.ok(verifyLaunchSpec({ ...good, options: { ...good.options, detached: true } as never }).some((p) => /not be detached/.test(p)));
     assert.ok(verifyLaunchSpec({ ...good, env: { ...good.env, GITHUB_TOKEN: "x" } }).some((p) => /GITHUB_TOKEN/.test(p)));
@@ -243,7 +257,7 @@ describe("worker launch specification (built, never started)", () => {
   });
 
   it("rejects results that report a degraded sandbox, auto-approval or a permissive mode", () => {
-    const ok = { sessionId: "s", outcomeStatus: "completed", outcomeReason: null, exitCode: 0, exitClassification: "success", toolCalls: 1, sandboxDegraded: false, approvalBypass: false, permissionMode: "fail-on-ask" };
+    const ok = { sessionId: "s", outcomeStatus: "completed", outcomeReason: null, exitCode: 0, exitClassification: "success", toolCalls: 1, sandboxDegraded: false, approvalBypass: false, permissionMode: "fail-on-ask", modelEvidenceProblems: [] };
     assert.deepEqual(resultRejections(ok), []);
     assert.match(resultRejections({ ...ok, sandboxDegraded: true })[0] ?? "", /sandbox_degraded is true/);
     assert.match(resultRejections({ ...ok, approvalBypass: true })[0] ?? "", /approval_bypass/);
@@ -259,7 +273,9 @@ describe("result file, JSONL and completion assessment", () => {
   };
   const good = {
     schema_version: 1, session_id: "sess_1", outcome: { status: "completed" }, exit_code: 0, exit_classification: "success",
-    tools: { calls: 2 }, permissions: { mode: "fail-on-ask" }, sandbox_degraded: false, approval_bypass: false
+    tools: { calls: 2 }, permissions: { mode: "fail-on-ask" }, sandbox_degraded: false, approval_bypass: false,
+    provider: "github_copilot", configured_model: "gpt-6-luna", effective_model: "gpt-6-luna",
+    usage: { session: { provider_requests: [{ requested_provider: "github_copilot", provider_profile: "github_copilot", requested_model: "gpt-6-luna", served_model: "gpt-6-luna" }] } }
   };
   const stream = (status: string | null, session = "sess_1"): string =>
     [JSON.stringify({ type: "stream_header", data: { session_id: session } }), ...(status === null ? [] : [JSON.stringify({ type: "run_outcome", data: { outcome: { status } } })])].join("\n");
@@ -285,17 +301,63 @@ describe("result file, JSONL and completion assessment", () => {
     assert.equal(assessJsonl(null).state, "missing");
   });
 
+  it("rejects missing or inconsistent served-model evidence, including a fallback request", () => {
+    for (const [name, content] of [
+      ["good", good],
+      ["missing", { ...good, usage: {} }],
+      ["empty-requests", { ...good, usage: { session: { provider_requests: [] } } }],
+      ["malformed-request", { ...good, usage: { session: { provider_requests: [null] } } }],
+      ["missing-effective", (({ effective_model: _effective, ...rest }) => rest)(good)],
+      ["null-effective", { ...good, effective_model: null }],
+      ["malformed-effective", { ...good, effective_model: 123 }],
+      ["wrong-config", { ...good, configured_model: "claude-sonnet-5.5" }],
+      ["wrong-effective", { ...good, effective_model: "claude-sonnet-5.5" }],
+      ["fallback", { ...good, usage: { session: { provider_requests: [
+        ...good.usage.session.provider_requests,
+        { requested_provider: "github_copilot", provider_profile: "github_copilot", requested_model: "gpt-6-luna", served_model: "claude-sonnet-5.5" }
+      ] } } }]
+    ] as const) {
+      const assessed = assessResultFile(file(`model-${name}.json`, JSON.stringify(content)));
+      assert.equal(assessed.state, "ok");
+      if (assessed.state === "ok") assert.equal(resultRejections(assessed.result).length === 0, name === "good", name);
+    }
+  });
+
   it("calls a run complete only when the event, the result and the exit status all agree", () => {
     const result = assessResultFile(file("c-result.json", JSON.stringify(good))) as ResultAssessment;
-    const jsonl = assessJsonl(file("c-ok.jsonl", stream("completed")));
+    const jsonl = assessJsonl(file("c-ok.jsonl", `${stream("completed")}\n`));
     const complete = assessCompletion({ exitStatus: 0, result, jsonl });
     assert.deepEqual([complete.complete, complete.successful, complete.problems], [true, true, []]);
     assert.equal(assessCompletion({ exitStatus: 1, result, jsonl }).complete, false);
     assert.equal(assessCompletion({ exitStatus: null, result, jsonl }).complete, false);
     assert.equal(assessCompletion({ exitStatus: 0, result, jsonl: assessJsonl(file("c-none.jsonl", stream(null))) }).complete, false);
     assert.equal(assessCompletion({ exitStatus: 0, result: { state: "missing" }, jsonl }).complete, false);
-    assert.equal(assessCompletion({ exitStatus: 0, result, jsonl: assessJsonl(file("c-other.jsonl", stream("completed", "sess_2"))) }).complete, false);
+    assert.equal(assessCompletion({ exitStatus: 0, result, jsonl: assessJsonl(file("c-other.jsonl", `${stream("completed", "sess_2")}\n`)) }).complete, false);
     assert.equal(assessCompletion({ exitStatus: 0, result, jsonl, expectedSessionId: "sess_9" }).complete, false);
+  });
+
+  it("rejects interrupted, duplicate, malformed and contradictory completion streams", () => {
+    const result = assessResultFile(file("integrity-result.json", JSON.stringify(good)));
+    const outcome = JSON.stringify({ type: "run_outcome", data: { outcome: { status: "completed" } } });
+    const conflicting = JSON.stringify({ type: "run_outcome", data: { outcome: { status: "failed" } } });
+    const header = JSON.stringify({ type: "stream_header", data: { session_id: "sess_1" } });
+    for (const [name, text] of [
+      ["torn-after", `${header}\n${outcome}\n{"type":`],
+      ["valid-after", `${header}\n${outcome}\n${JSON.stringify({ type: "started" })}\n`],
+      ["no-newline", `${header}\n${outcome}`],
+      ["duplicate", `${header}\n${outcome}\n${outcome}\n`],
+      ["conflicting", `${header}\n${outcome}\n${conflicting}\n`],
+      ["terminal-conflict", `${header}\n${JSON.stringify({ type: "failed" })}\n${outcome}\n`],
+      ["duplicate-headers", `${header}\n${header}\n${outcome}\n`],
+      ["malformed-event", `${header}\n[]\n${outcome}\n`],
+      ["malformed-outcome", `${header}\n${JSON.stringify({ type: "run_outcome", data: { outcome: { status: 1 } } })}\n`],
+      ["interrupted-before-outcome", `${header}\n${JSON.stringify({ type: "started" })}\n`]
+    ]) {
+      const jsonl = assessJsonl(file(`integrity-${name}.jsonl`, text));
+      assert.equal(assessCompletion({ exitStatus: 0, result, jsonl }).complete, false, name);
+    }
+    const mismatchedReason = `${header}\n${JSON.stringify({ type: "run_outcome", data: { outcome: { status: "completed", reason: "unexpected" } } })}\n`;
+    assert.equal(assessCompletion({ exitStatus: 0, result, jsonl: assessJsonl(file("integrity-reason.jsonl", mismatchedReason)) }).complete, false);
   });
 });
 

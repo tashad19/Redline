@@ -1,9 +1,15 @@
 import { isProtectedPath } from "../engine/stages.ts";
-import type { FailedCiRun, RepairPlan, VerificationResult } from "../engine/types.ts";
+import type { RepairPlan, VerificationResult } from "../engine/types.ts";
 import { normalizeRepoPath, pathKey, PathPolicyError } from "./paths.ts";
 import { canonicalJson, sha256Hex } from "./util.ts";
 
 export type ScopeLimits = { maxChangedFiles: number; maxChangedLines: number };
+export type PlanDigestContext = {
+  repository: string;
+  commit: { sha: string };
+  pullRequest: { number: number } | null;
+  workflow: { runId: number; attempt: number };
+};
 
 /** The only files a worker may change. Everything else in the worktree must stay byte-for-byte what it was. */
 export type ApprovedScope = { editable: string[]; limits: ScopeLimits };
@@ -91,26 +97,20 @@ export function repairEligibilityProblems(plan: RepairPlan, verification: Verifi
 }
 
 /**
- * A stable fingerprint of exactly what a human is authorizing: which failure, at which commit, and which files may change.
- * Evidence and root cause are included so that a re-planned run with different reasoning is a different authorization.
+ * A stable fingerprint of the complete verified plan and the failure identity. Any change to a plan field requires a new
+ * human authorization, including changes to verification requirements or Sonar/localization notes.
  */
-export function computePlanDigest(input: { failure: Pick<FailedCiRun, "repository" | "commit" | "pullRequest" | "workflow">; plan: RepairPlan }): string {
+export function computePlanDigest(input: { failure: PlanDigestContext; plan: RepairPlan }): string {
   const { failure, plan } = input;
   return sha256Hex(
     canonicalJson({
-      v: 1,
+      v: 2,
       repository: failure.repository.toLowerCase(),
       commitSha: failure.commit.sha,
       pullRequest: failure.pullRequest?.number ?? null,
       workflowRunId: failure.workflow.runId,
       workflowAttempt: failure.workflow.attempt,
-      action: plan.action,
-      category: plan.category,
-      risk: plan.risk,
-      policyRule: plan.policyRule,
-      expectedFiles: [...plan.expectedFiles].sort(),
-      rootCause: plan.suspectedRootCause,
-      evidence: plan.evidence
+      plan
     })
   );
 }

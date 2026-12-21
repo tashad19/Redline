@@ -3,8 +3,18 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { CheckpointError, ConfigurationError, describeError } from "./engine/errors.ts";
 import { describeInvestigatorProgress } from "./engine/investigator/progress.ts";
+import { runDirectory } from "./engine/run-path.ts";
 import { STAGES, type StageName } from "./engine/types.ts";
+import { loadCheckpoint } from "./engine/checkpoint-store.ts";
 import type { StageHooks } from "./engine/workflow.ts";
+import {
+  authorizeVerifiedRepairHandoff,
+  createRepairHandoffFromCheckpoint,
+  persistVerifiedRepairHandoff,
+  repairHandoffPath,
+  RepairHandoffError
+} from "./repair/handoff.ts";
+import { AuthorizationError } from "./repair/policy.ts";
 
 const EXIT = { ok: 0, usage: 2, workflowFailed: 3, unexpected: 4 } as const;
 
@@ -42,6 +52,11 @@ GitHub (read-only): investigate real failed workflow runs of GITHUB_REPOSITORY, 
   --max-runs-per-poll <n>       New failures investigated per poll (1-50, default 5, or REDLINE_GITHUB_MAX_RUNS_PER_POLL).
                                 Run ids are derived from the workflow run, so --run-id and --fixture do not apply.
                                 State (ledger, watcher log, one run directory per failure) is under --runs-dir.
+
+Repair authorization (local files only; no worker is launched):
+  --export-repair-handoff           Export a verified handoff from a finished run checkpoint; requires --run-id.
+  --authorize-repair <digest>       Record authorization for the exact full plan digest; requires --run-id.
+                                  This records approval only. Tirion execution is not implemented by this command.
 
 SonarQube Cloud (read-only, GitHub mode only; sample fixtures are never looked up):
   SONAR_TOKEN                   Token with Browse permission on the project. Environment only; never logged.
@@ -116,6 +131,8 @@ async function main(): Promise<number> {
         github: { type: "boolean" },
         watch: { type: "boolean" },
         "github-run": { type: "string" },
+        "export-repair-handoff": { type: "boolean" },
+        "authorize-repair": { type: "string" },
         "poll-interval-seconds": { type: "string" },
         "lookback-hours": { type: "string" },
         "max-runs-per-poll": { type: "string" },
@@ -136,6 +153,56 @@ async function main(): Promise<number> {
   if (values.help) {
     console.log(USAGE);
     return EXIT.ok;
+  }
+
+  const exportingHandoff = values["export-repair-handoff"] === true;
+  const authorizingRepair = values["authorize-repair"] !== undefined;
+  if (exportingHandoff || authorizingRepair) {
+    try {
+      if (exportingHandoff && authorizingRepair) throw new UsageError("use either --export-repair-handoff or --authorize-repair, not both");
+      if (values["run-id"] === undefined) throw new UsageError("repair handoff commands require --run-id");
+      for (const flag of ["github", "watch", "github-run", "fixture", "model", "model-script", "investigator-timeout-ms", "crash-during", "crash-after", "hang-during"] as const) {
+        if (values[flag] !== undefined) throw new UsageError(`--${flag} cannot be used with a repair handoff command`);
+      }
+
+      const projectRoot = fileURLToPath(new URL("..", import.meta.url));
+      const runId = values["run-id"];
+      const runDir = runDirectory(values["runs-dir"] ?? join(projectRoot, "runs"), runId);
+      const saved = loadCheckpoint(runDir, runId);
+      if (saved === undefined) throw new RepairHandoffError(`run "${runId}" has no workflow checkpoint`);
+      const handoffPath = repairHandoffPath(runDir);
+
+      if (exportingHandoff) {
+        const candidate = createRepairHandoffFromCheckpoint(runId, saved.checkpoint);
+        if (candidate === null) throw new RepairHandoffError("repair handoffs are only created for real GitHub failures, not fixtures");
+        const handoff = persistVerifiedRepairHandoff(handoffPath, candidate);
+        console.log(`verified handoff: ${handoffPath}`);
+        console.log(`plan digest:      ${handoff.planDigest}`);
+        console.log(`eligibility:      ${handoff.eligibilityProblems.length === 0 ? "eligible" : "blocked"}`);
+        for (const reason of handoff.eligibilityProblems) console.log(`blocked:           ${reason}`);
+        console.log("worker:            not launched");
+        return EXIT.ok;
+      }
+
+      const authorization = authorizeVerifiedRepairHandoff(handoffPath, values["authorize-repair"]);
+      console.log(`authorization:    ${authorization.path}${authorization.alreadyAuthorized ? " (already recorded)" : ""}`);
+      console.log(`plan digest:      ${authorization.record.planDigest}`);
+      console.log("worker:            not launched");
+      return EXIT.ok;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof UsageError) {
+        console.error(`${message}\n\n${USAGE}`);
+        return EXIT.usage;
+      }
+      if (error instanceof RepairHandoffError || error instanceof AuthorizationError) {
+        console.error(`repair authorization error: ${message}`);
+        return EXIT.usage;
+      }
+      const { message: described, code } = describeError(error);
+      console.error(`repair command error${code ? ` (${code})` : ""}: ${described}`);
+      return EXIT.unexpected;
+    }
   }
 
   let hooks: StageHooks | undefined;

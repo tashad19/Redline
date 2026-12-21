@@ -350,6 +350,9 @@ export class RepairLedger {
   }
 
   settle(disposition: Disposition, reason: string): void {
+    if (disposition === "accepted_for_verification") {
+      throw new LedgerStateError("cannot accept worker evidence without independently established integrity and provider-request completeness");
+    }
     this.#update(
       (draft) => {
         draft.disposition = { value: disposition, reason, at: this.#now().toISOString() };

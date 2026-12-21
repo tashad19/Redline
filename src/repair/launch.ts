@@ -1,5 +1,6 @@
 import { sha256Hex, canonicalJson } from "./util.ts";
 import { assertAbsolute, assertOutside } from "./paths.ts";
+import { WORKER_MODEL, WORKER_PROVIDER } from "./settings.ts";
 import type { WorkerResult } from "./run-evidence.ts";
 
 export class LaunchError extends Error {
@@ -69,7 +70,7 @@ export type LaunchSpec = {
 
 const ALIAS = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-/** Builds, but never starts, the worker command. Everything Phase 0 required is mandatory here and re-checked by `verifyLaunchSpec`. */
+/** Builds, but never starts or authorizes, a worker command. Structural validation is not evidence isolation or permission to launch. */
 export function buildWorkerLaunch(input: LaunchInput): LaunchSpec {
   const problems: string[] = [];
   if (!ALIAS.test(input.sessionAlias) || input.sessionAlias.toLowerCase().startsWith("sess_")) problems.push("the session alias is not a valid caller-assigned Tirion session id");
@@ -90,6 +91,8 @@ export function buildWorkerLaunch(input: LaunchInput): LaunchSpec {
   const args = [
     "-C", input.worktree,
     "--mode", "build",
+    "--build-provider-profile", WORKER_PROVIDER,
+    "--build-base-model", WORKER_MODEL,
     "--access", "manual",
     "--shell-sandbox", "required",
     "--prompt-permission-mode", "fail-on-ask",
@@ -129,6 +132,11 @@ export function verifyLaunchSpec(spec: LaunchSpec): string[] {
     return index >= 0 && (value === undefined || spec.args[index + 1] === value);
   };
   if (!has("--shell-sandbox", "required")) problems.push("--shell-sandbox required is mandatory");
+  for (const [flag, expected] of [["--build-provider-profile", WORKER_PROVIDER], ["--build-base-model", WORKER_MODEL]] as const) {
+    if (spec.args.filter((arg) => arg === flag).length !== 1 || !has(flag, expected) || spec.args.some((arg) => arg.startsWith(`${flag}=`))) {
+      problems.push(`${flag} must appear exactly once with value ${expected}`);
+    }
+  }
   if (!has("--prompt-permission-mode", "fail-on-ask")) problems.push("--prompt-permission-mode fail-on-ask is mandatory");
   if (!has("--access", "manual")) problems.push("--access manual is mandatory");
   if (!has("--no-subagents")) problems.push("--no-subagents is mandatory");
@@ -151,7 +159,7 @@ export function verifyLaunchSpec(spec: LaunchSpec): string[] {
 
 /** Why a *complete* worker result must still be rejected. Empty means acceptable so far. */
 export function resultRejections(result: WorkerResult): string[] {
-  const reasons: string[] = [];
+  const reasons: string[] = [...result.modelEvidenceProblems];
   if (result.sandboxDegraded) reasons.push("sandbox_degraded is true: commands ran without OS confinement");
   if (result.approvalBypass) reasons.push("approval_bypass is true: permission requests were auto-approved");
   if (result.permissionMode !== null && result.permissionMode !== "fail-on-ask") reasons.push(`permission mode was ${result.permissionMode}, not fail-on-ask`);

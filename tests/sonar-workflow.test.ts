@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { runOrResume, type RunOptions } from "../src/engine/run.ts";
 import { GitHubClient } from "../src/github/client.ts";
@@ -50,10 +51,14 @@ async function setup(label: string, spec: SonarRouteSpec | null): Promise<Setup>
 }
 
 const report = (runId: string): string => readFileSync(runPath(runId, "morning-report.md"), "utf8");
-const everyRunFile = (runId: string): string =>
-  readdirSync(runPath(runId))
-    .map((name) => readFileSync(runPath(runId, name), "utf8"))
-    .join("\n");
+const everyRunFile = (runId: string): string => {
+  const collect = (directory: string): string[] =>
+    readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(directory, entry.name);
+      return entry.isDirectory() ? collect(path) : [readFileSync(path, "utf8")];
+    });
+  return collect(runPath(runId)).join("\n");
+};
 
 describe("the Sonar stage in a GitHub-mode run", () => {
   it("puts the pull request's SonarQube findings in the report and accounts for a failing gate", async () => {

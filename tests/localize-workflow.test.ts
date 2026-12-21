@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { runOrResume, type RunOptions } from "../src/engine/run.ts";
 import { GitHubClient } from "../src/github/client.ts";
@@ -66,7 +67,14 @@ async function setup(label: string, overrides: FakeRoutes = {}, repository: Reco
 }
 
 const report = (runId: string): string => readFileSync(runPath(runId, "morning-report.md"), "utf8");
-const everyRunFile = (runId: string): string => readdirSync(runPath(runId)).map((name) => readFileSync(runPath(runId, name), "utf8")).join("\n");
+const everyRunFile = (runId: string): string => {
+  const collect = (directory: string): string[] =>
+    readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(directory, entry.name);
+      return entry.isDirectory() ? collect(path) : [readFileSync(path, "utf8")];
+    });
+  return collect(runPath(runId)).join("\n");
+};
 const repoRequests = (server: FakeGitHub) => server.requests.filter((request) => request.path.includes("/contents/") || request.path.includes("/git/trees/"));
 
 describe("localization inside the workflow (dispatch-api ETA failure over HTTP)", () => {

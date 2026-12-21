@@ -117,10 +117,11 @@ describe("repair ledger", () => {
       s.ledger.recordExit({ code: 0, signal: null, observedAt: "x" });
       s.ledger.recordValidation({ outcome: "passed", at: "x", violationCount: 0, incompleteCount: 0, stateDigest: "d" });
       assert.equal(s.ledger.entry.phase, "validated");
-      s.ledger.recordRecoveryDecision({ action: "accept_for_verification", reasons: ["ok"], suggestedDisposition: "accepted_for_verification", decidedAt: "x" });
-      s.ledger.settle("accepted_for_verification", "all good");
+      assert.throws(() => s.ledger.settle("accepted_for_verification", "not verified"), /cannot accept worker evidence/);
+      s.ledger.recordRecoveryDecision({ action: "reject_and_discard", reasons: ["scope violation"], suggestedDisposition: "rejected_scope_violation", decidedAt: "x" });
+      s.ledger.settle("rejected_scope_violation", "scope violation");
       assert.equal(s.ledger.entry.phase, "settled");
-      assert.equal(s.ledger.entry.disposition?.value, "accepted_for_verification");
+      assert.equal(s.ledger.entry.disposition?.value, "rejected_scope_violation");
       assert.equal(s.ledger.entry.sequence, 7);
       const final = entry();
       assert.ok(final.state === "ok" && final.entry.phase === "settled" && final.entry.sequence === 7);

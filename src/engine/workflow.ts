@@ -25,6 +25,7 @@ import { GitHubRepositoryReader } from "../localize/github-reader.ts";
 import { localizationNotApplicable, localizationUnavailable, localizeFailure } from "../localize/localize.ts";
 import type { Localization, RepositoryReader } from "../localize/types.ts";
 import type { FailedCiRun, FailureInput, StageName } from "./types.ts";
+import { createVerifiedRepairHandoff, persistVerifiedRepairHandoff, repairHandoffPath } from "../repair/handoff.ts";
 
 /** Test and demo hooks for simulating trouble inside a stage. They never change what a stage computes. */
 export type StageHooks = {
@@ -263,17 +264,35 @@ export function createStageTools(ctx: EngineContext): ToolDefinition[] {
         instrument(ctx, "write_morning_report", () => {
           const stage = "write_morning_report";
           const markdownPath = join(ctx.runDir, "morning-report.md");
+        const generatedAt = now();
+        const failure = parseFailedCiRun(stage, input.failure);
+        const investigation = parseInvestigation(stage, input.investigation);
+        const sonar = parseSonarIntelligence(stage, input.sonar);
+        const localization = parseLocalization(stage, input.localization);
+        const plan = parseRepairPlan(stage, input.plan);
+        const verification = parseVerification(stage, input.verification);
+        const handoff = createVerifiedRepairHandoff({ runId: ctx.runId, failure, investigation, sonar, localization, plan, verification, now: generatedAt });
+        const repairHandoff = handoff
+          ? {
+              artifactPath: "repair/handoff.json",
+              planDigest: persistVerifiedRepairHandoff(repairHandoffPath(ctx.runDir), handoff).planDigest,
+              eligible: handoff.eligibilityProblems.length === 0,
+              blockedReasons: handoff.eligibilityProblems
+            }
+          : undefined;
+        if (handoff && repairHandoff) ctx.log.write("repair.handoff.persisted", { planDigest: repairHandoff.planDigest, eligible: repairHandoff.eligible });
           const report = buildMorningReport({
             runId: ctx.runId,
-            failure: parseFailedCiRun(stage, input.failure),
-            investigation: parseInvestigation(stage, input.investigation),
-            sonar: parseSonarIntelligence(stage, input.sonar),
-            localization: parseLocalization(stage, input.localization),
-            plan: parseRepairPlan(stage, input.plan),
-            verification: parseVerification(stage, input.verification),
+          failure,
+          investigation,
+          sonar,
+          localization,
+          plan,
+          verification,
+          ...(repairHandoff ? { repairHandoff } : {}),
             history: summarizeHistory(ctx.log.read()),
             markdownPath,
-            now: now()
+          now: generatedAt
           });
           writeFileAtomic(markdownPath, report.markdown);
           writeFileAtomic(join(ctx.runDir, "morning-report.json"), JSON.stringify(report, null, 2));

@@ -452,12 +452,13 @@ export function buildMorningReport(input: {
   plan: RepairPlan;
   verification: VerificationResult;
   history: RunHistory;
+  repairHandoff?: MorningReport["repairHandoff"];
   sonar?: SonarIntelligence;
   localization?: Localization;
   markdownPath: string;
   now: Date;
 }): MorningReport {
-  const { runId, failure, investigation, plan, verification, history, sonar, localization, markdownPath, now } = input;
+  const { runId, failure, investigation, plan, verification, history, repairHandoff, sonar, localization, markdownPath, now } = input;
   const outcome = outcomeOf(plan, verification);
   const counts = {
     failuresInvestigated: 1,
@@ -523,6 +524,18 @@ export function buildMorningReport(input: {
     "",
     `_${verification.note}_`,
     "",
+    ...(repairHandoff
+      ? [
+          "## Verified-plan handoff",
+          "",
+          `- Artifact: \`${repairHandoff.artifactPath}\``,
+          `- Full plan digest: \`${repairHandoff.planDigest}\``,
+          `- Authorization eligibility: **${repairHandoff.eligible ? "eligible" : "blocked"}**`,
+          ...(repairHandoff.blockedReasons.length > 0 ? repairHandoff.blockedReasons.map((reason) => `  - ${reason}`) : []),
+          "- This milestone records explicit authorization only; it does not launch Tirion."
+        ]
+      : []),
+    "",
     "## Run history",
     "",
     `- Processes that worked on this run: ${history.processes} (${history.resumes} resumed from a checkpoint)`,
@@ -532,7 +545,9 @@ export function buildMorningReport(input: {
     "## Needs your attention",
     "",
     outcome === "fix_plan_verified"
-      ? "- Approve the plan so the coding worker can attempt it (not implemented in this spike)."
+      ? repairHandoff?.eligible
+        ? `- Review the handoff, then authorize it with \`node src/cli.ts --authorize-repair ${repairHandoff.planDigest} --run-id ${runId}\`. This records approval only; no worker is launched.`
+        : "- A human must review the plan; no repair worker is launched."
       : "- A human decision is required; see the diagnosis above.",
     ...(investigation.humanReviewRequired ? ["- The Failure Investigator explicitly asked for human review."] : []),
     "",
@@ -547,6 +562,7 @@ export function buildMorningReport(input: {
     headline: HEADLINES[outcome],
     counts,
     history,
+    ...(repairHandoff ? { repairHandoff } : {}),
     ...(sonar ? { sonar } : {}),
     ...(localization ? { localization } : {}),
     markdownPath,

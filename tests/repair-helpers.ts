@@ -222,6 +222,10 @@ export function writeResult(path: string, scenario: Scenario, overrides: Record<
       final_text: "done",
       tools: { calls: 3, successes: 3, errors: 0, denials: 0 },
       permissions: { mode: "fail-on-ask", auto_approved: 0, denied: 0 },
+      provider: "github_copilot",
+      configured_model: "gpt-6-luna",
+      effective_model: "gpt-6-luna",
+      usage: { session: { provider_requests: [{ requested_provider: "github_copilot", provider_profile: "github_copilot", requested_model: "gpt-6-luna", served_model: "gpt-6-luna" }] } },
       sandbox_degraded: false,
       approval_bypass: false,
       ...overrides

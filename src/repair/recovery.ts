@@ -64,6 +64,10 @@ export function decideRecovery(evidence: RecoveryEvidence, options: { deadlineGr
   // 1. Already final.
   if (entry.phase === "settled") {
     reasons.push(`already settled as ${entry.disposition?.value ?? "unknown"}`);
+    if (entry.disposition?.value === "accepted_for_verification") {
+      reasons.push("legacy_acceptance_untrusted: evidence integrity and provider-request completeness were not independently established");
+      return decide("already_settled", null);
+    }
     return decide("already_settled", entry.disposition?.value ?? null);
   }
 
@@ -179,6 +183,10 @@ export function decideRecovery(evidence: RecoveryEvidence, options: { deadlineGr
     return escalate("rejected_incomplete_run");
   }
   const result = (evidence.result as Extract<ResultAssessment, { state: "ok" }>).result;
+  if (result.modelEvidenceProblems.length > 0) {
+    reasons.push(...result.modelEvidenceProblems.map((problem) => `model_evidence: ${problem}`));
+    return escalate();
+  }
   const rejections = resultRejections(result);
   if (rejections.length > 0) {
     reasons.push(...rejections);
@@ -202,8 +210,9 @@ export function decideRecovery(evidence: RecoveryEvidence, options: { deadlineGr
     reasons.push("worker_made_no_changes: the run succeeded but the worktree is unchanged");
     return escalate();
   }
-  reasons.push(`worker_complete_guarded_in_scope: changed ${validation.changedAuthorized.join(", ")}`);
-  return decide("accept_for_verification", "accepted_for_verification");
+  reasons.push("evidence_integrity_unverified: worker and supervisor evidence do not have an independently enforced OS trust boundary");
+  reasons.push("provider_request_completeness_unverified: no independent exhaustive request journal is available");
+  return escalate();
 }
 
 export type RecoveryDeps = {
@@ -278,8 +287,11 @@ export async function gatherRecoveryEvidence(deps: RecoveryDeps): Promise<Recove
   return { now: now.toISOString(), ledger, processes, session, result, jsonl, exitStatus: entry.worker.exit?.code ?? null, audit, worktree };
 }
 
-/** Records a decision in the ledger and, for a terminal decision, settles it. It terminates nothing and resumes nothing. */
+/** Records a decision; uncertain evidence remains unsettled for human review. It terminates nothing and resumes nothing. */
 export function applyRecoveryDecision(ledger: RepairLedger, decision: RecoveryDecision, evidence: RecoveryEvidence): void {
+  if (decision.action === "accept_for_verification" || decision.suggestedDisposition === "accepted_for_verification") {
+    throw new Error("cannot accept worker evidence without independently established integrity and provider-request completeness");
+  }
   const record: RecoveryDecisionRecord = { action: decision.action, reasons: decision.reasons, suggestedDisposition: decision.suggestedDisposition, decidedAt: evidence.now };
   if (evidence.session !== null) ledger.recordSession(evidence.session);
   if (evidence.worktree.ok) {
@@ -287,7 +299,7 @@ export function applyRecoveryDecision(ledger: RepairLedger, decision: RecoveryDe
     ledger.recordValidation({ outcome: v.status, at: v.checkedAt, violationCount: v.violations.length, incompleteCount: v.incomplete.length, stateDigest: v.stateDigest });
   }
   ledger.recordRecoveryDecision(record);
-  if (decision.action === "reject_and_discard" || decision.action === "escalate_human" || decision.action === "accept_for_verification") {
+  if (decision.action === "reject_and_discard") {
     ledger.settle(decision.suggestedDisposition ?? "escalated_to_human", decision.reasons.join("; "));
   }
 }

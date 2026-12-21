@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { AuditRecord } from "./guard/audit.ts";
+import { WORKER_MODEL, WORKER_PROVIDER } from "./settings.ts";
 import { isRecord } from "./util.ts";
 
 export type WorkerResult = {
@@ -12,7 +13,30 @@ export type WorkerResult = {
   sandboxDegraded: boolean;
   approvalBypass: boolean;
   permissionMode: string | null;
+  modelEvidenceProblems: string[];
 };
+
+function modelEvidenceProblems(result: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  if (result.provider !== WORKER_PROVIDER) problems.push(`result provider must be ${WORKER_PROVIDER}`);
+  if (result.configured_model !== WORKER_MODEL) problems.push(`configured model must be ${WORKER_MODEL}`);
+  if (!Object.hasOwn(result, "effective_model")) problems.push("effective model field is missing");
+  else if (result.effective_model === null) problems.push("effective model is null and per-request evidence is not independently trustworthy");
+  else if (result.effective_model !== WORKER_MODEL) problems.push(`effective model must be ${WORKER_MODEL}`);
+  const usage = isRecord(result.usage) && isRecord(result.usage.session) ? result.usage.session : null;
+  const requests = usage !== null ? usage.provider_requests : null;
+  if (!Array.isArray(requests) || requests.length === 0) {
+    problems.push("provider request evidence is missing");
+  } else {
+    for (const [index, request] of requests.entries()) {
+      if (!isRecord(request) || request.requested_provider !== WORKER_PROVIDER || request.provider_profile !== WORKER_PROVIDER ||
+          request.requested_model !== WORKER_MODEL || request.served_model !== WORKER_MODEL) {
+        problems.push(`provider request ${index + 1} has missing or unexpected provider/model evidence`);
+      }
+    }
+  }
+  return problems;
+}
 
 export type ResultAssessment =
   | { state: "missing" }
@@ -62,7 +86,8 @@ export function assessResultFile(path: string | null): ResultAssessment {
       toolCalls: tools.calls,
       sandboxDegraded: parsed.sandbox_degraded,
       approvalBypass: parsed.approval_bypass,
-      permissionMode: permissions !== null && typeof permissions.mode === "string" ? permissions.mode : null
+      permissionMode: permissions !== null && typeof permissions.mode === "string" ? permissions.mode : null,
+      modelEvidenceProblems: modelEvidenceProblems(parsed)
     }
   };
 }
@@ -79,6 +104,7 @@ export type JsonlAssessment =
       /** Lines that were not JSON. A torn last line is expected after a kill; anywhere else it is suspicious. */
       unparseableLines: number;
       tornTail: boolean;
+      integrityProblems: string[];
     };
 
 export function assessJsonl(path: string | null): JsonlAssessment {
@@ -89,28 +115,59 @@ export function assessJsonl(path: string | null): JsonlAssessment {
   } catch (error) {
     return { state: "unreadable", problem: (error as Error).message };
   }
-  const rows = text.split("\n").filter((line) => line.trim() !== "");
+  const rows = text.split("\n");
+  const terminated = rows[rows.length - 1] === "";
+  if (terminated) rows.pop();
   let sessionId: string | null = null;
   let runOutcome: { status: string; reason: string | null } | null = null;
   let unparseable = 0;
   let tornTail = false;
-  rows.forEach((row, index) => {
+  let headers = 0;
+  let outcomes = 0;
+  const terminalEvents: string[] = [];
+  const integrityProblems: string[] = [];
+  if (!terminated) integrityProblems.push("the JSONL stream has an incomplete final record (no newline)");
+  for (const [index, row] of rows.entries()) {
     let event: unknown;
     try {
       event = JSON.parse(row);
     } catch {
       unparseable += 1;
       if (index === rows.length - 1) tornTail = true;
-      return;
+      continue;
     }
-    if (!isRecord(event)) return;
+    if (!isRecord(event) || typeof event.type !== "string" || event.type === "") {
+      integrityProblems.push(`JSONL record ${index + 1} has no valid event type`);
+      continue;
+    }
     const data = isRecord(event.data) ? event.data : null;
-    if (event.type === "stream_header" && data !== null && typeof data.session_id === "string") sessionId = data.session_id;
-    if (event.type === "run_outcome" && data !== null && isRecord(data.outcome) && typeof data.outcome.status === "string") {
-      runOutcome = { status: data.outcome.status, reason: typeof data.outcome.reason === "string" ? data.outcome.reason : null };
+    if (event.type === "stream_header") {
+      headers += 1;
+      if (index !== 0 || data === null || typeof data.session_id !== "string" || data.session_id === "") {
+        integrityProblems.push("the JSONL stream has a misplaced or invalid stream_header");
+      } else {
+        sessionId = data.session_id;
+      }
     }
-  });
-  return { state: "ok", sessionId, runOutcome, lines: rows.length, unparseableLines: unparseable, tornTail };
+    if (event.type === "completed" || event.type === "failed" || event.type === "cancelled") terminalEvents.push(event.type);
+    if (event.type === "run_outcome") {
+      outcomes += 1;
+      if (index !== rows.length - 1) integrityProblems.push("run_outcome is not the final JSONL record");
+      if (data === null || !isRecord(data.outcome) || typeof data.outcome.status !== "string" || data.outcome.status === "" ||
+          (data.outcome.reason !== undefined && data.outcome.reason !== null && typeof data.outcome.reason !== "string")) {
+        integrityProblems.push("the JSONL run_outcome is malformed");
+      } else {
+        runOutcome = { status: data.outcome.status, reason: typeof data.outcome.reason === "string" ? data.outcome.reason : null };
+      }
+    }
+  }
+  if (headers !== 1) integrityProblems.push(`the JSONL stream has ${headers} stream_header records, expected one`);
+  if (outcomes > 1) integrityProblems.push("the JSONL stream has duplicate run_outcome records");
+  if (terminalEvents.length > 1) integrityProblems.push("the JSONL stream has multiple terminal events");
+  if (terminalEvents.length === 1 && runOutcome !== null && terminalEvents[0] !== runOutcome.status) {
+    integrityProblems.push(`terminal event ${terminalEvents[0]} contradicts run_outcome ${runOutcome.status}`);
+  }
+  return { state: "ok", sessionId, runOutcome, lines: rows.length, unparseableLines: unparseable, tornTail, integrityProblems };
 }
 
 export type CompletionAssessment = {
@@ -129,7 +186,8 @@ export function assessCompletion(input: { exitStatus: number | null; result: Res
   if (jsonl.state !== "ok") problems.push(`JSONL stream is ${jsonl.state}`);
   else {
     if (jsonl.runOutcome === null) problems.push("the JSONL stream has no run_outcome event");
-    if (jsonl.unparseableLines > (jsonl.tornTail ? 1 : 0)) problems.push(`${jsonl.unparseableLines} unparseable JSONL lines`);
+    if (jsonl.unparseableLines > 0) problems.push(`${jsonl.unparseableLines} unparseable JSONL lines`);
+    problems.push(...jsonl.integrityProblems);
   }
   if (exitStatus === null) problems.push("the process exit status was not observed");
   if (result.state === "ok" && exitStatus !== null && result.result.exitCode !== exitStatus) {
@@ -137,6 +195,9 @@ export function assessCompletion(input: { exitStatus: number | null; result: Res
   }
   if (result.state === "ok" && jsonl.state === "ok" && jsonl.runOutcome !== null && jsonl.runOutcome.status !== result.result.outcomeStatus) {
     problems.push(`run_outcome says "${jsonl.runOutcome.status}" but the result file says "${result.result.outcomeStatus}"`);
+  }
+  if (result.state === "ok" && jsonl.state === "ok" && jsonl.runOutcome !== null && jsonl.runOutcome.reason !== result.result.outcomeReason) {
+    problems.push("run_outcome reason disagrees with the result file");
   }
   if (result.state === "ok" && jsonl.state === "ok" && jsonl.sessionId !== null && jsonl.sessionId !== result.result.sessionId) {
     problems.push("the JSONL stream and the result file name different sessions");

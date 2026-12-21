@@ -176,6 +176,7 @@ export type MorningReport = {
   headline: string;
   counts: { failuresInvestigated: number; plansVerified: number; escalated: number };
   history: RunHistory;
+  repairHandoff?: { artifactPath: string; planDigest: string; eligible: boolean; blockedReasons: string[] };
   /** What SonarQube said (or that it said nothing). Absent only in a report written before SonarQube support. */
   sonar?: SonarIntelligence;
   /** What static test-to-source analysis found (or why it could not run). Absent only in a report written before localization. */

@@ -15,3 +15,14 @@ export type { SessionLookup, SessionObservation } from "./session-lookup.ts";
 export { buildHooksConfig, buildTirionSettings, extractProviderSettings, guardScriptPath, verifyHooksConfig, verifyTirionSettings } from "./settings.ts";
 export { buildWorkerEnv, buildWorkerLaunch, resultRejections, verifyLaunchSpec, WORKER_ENV_ALLOWLIST, LaunchError } from "./launch.ts";
 export { decideToolCall, handleHookEvent, EXACT_SHELL_COMMANDS } from "./guard/guard-core.ts";
+export {
+  authorizeVerifiedRepairHandoff,
+  createRepairHandoffFromCheckpoint,
+  createVerifiedRepairHandoff,
+  persistVerifiedRepairHandoff,
+  readVerifiedRepairHandoff,
+  repairAuthorizationPath,
+  repairHandoffPath,
+  RepairHandoffError
+} from "./handoff.ts";
+export type { RepairAuthorizationRecord, VerifiedRepairHandoff } from "./handoff.ts";

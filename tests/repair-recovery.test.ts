@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { applyRecoveryDecision, decideRecovery, gatherRecoveryEvidence, type RecoveryDecision, type RecoveryEvidence } from "../src/repair/recovery.ts";
 import type { ProcessInfo } from "../src/repair/process-identity.ts";
+import { assessResultFile } from "../src/repair/run-evidence.ts";
+import { canonicalJson, sha256Hex } from "../src/repair/util.ts";
 import { approvedEdit, audit, healthyAudit, makeScenario, sessionFound, T0, writeCompleteRun, writeJsonl, writeResult, type Scenario } from "./repair-helpers.ts";
 
 type Run = { evidence: RecoveryEvidence; decision: RecoveryDecision };
@@ -35,13 +39,14 @@ const neverContinues = (decision: RecoveryDecision): void => {
 };
 
 describe("recovery: a finished worker", () => {
-  it("accepts a complete, guarded, in-scope run for verification and nothing more", async () => {
+  it("escalates even a complete, guarded, in-scope run without independently trusted evidence", async () => {
     await scenario(async (s) => {
       approvedEdit(s.repo);
       writeCompleteRun(s);
       const { decision } = await recover(s);
-      assert.equal(decision.action, "accept_for_verification", decision.reasons.join("; "));
-      assert.equal(decision.suggestedDisposition, "accepted_for_verification");
+      assert.equal(decision.action, "escalate_human", decision.reasons.join("; "));
+      assert.ok(hasReason(decision, /evidence_integrity_unverified/));
+      assert.ok(hasReason(decision, /provider_request_completeness_unverified/));
       neverContinues(decision);
     });
   });
@@ -124,6 +129,87 @@ describe("recovery: a finished worker", () => {
       assert.equal((await recover(s)).decision.action, "reject_and_discard");
       writeResult(s.paths.result, s, { permissions: { mode: "auto-approve-ask" } });
       assert.equal((await recover(s)).decision.action, "reject_and_discard");
+    });
+  });
+
+  it("escalates a run when provider model evidence is missing or indicates fallback", async () => {
+    await scenario(async (s) => {
+      approvedEdit(s.repo);
+      writeCompleteRun(s);
+      writeResult(s.paths.result, s, { usage: {} });
+      assert.ok(hasReason((await recover(s)).decision, /provider request evidence is missing/));
+      writeResult(s.paths.result, s, { effective_model: "claude-sonnet-5.5" });
+      const decision = (await recover(s)).decision;
+      assert.equal(decision.action, "escalate_human");
+      assert.ok(hasReason(decision, /effective model must be gpt-6-luna/));
+    });
+  });
+
+  it("does not accept an omitted request even if the remaining request matches", async () => {
+    await scenario(async (s) => {
+      approvedEdit(s.repo);
+      writeCompleteRun(s);
+      writeResult(s.paths.result, s, { usage: { session: {
+        provider_request_attempts: 2,
+        provider_requests: [{ requested_provider: "github_copilot", provider_profile: "github_copilot", requested_model: "gpt-6-luna", served_model: "gpt-6-luna" }]
+      } } });
+      const { decision } = await recover(s);
+      assert.equal(decision.action, "escalate_human");
+      assert.ok(hasReason(decision, /provider_request_completeness_unverified/));
+    });
+  });
+
+  it("does not accept evidence changed by another same-user process during recovery", async () => {
+    await scenario(async (s) => {
+      approvedEdit(s.repo);
+      writeCompleteRun(s);
+      const original = JSON.parse(readFileSync(s.paths.result, "utf8")) as Record<string, unknown>;
+      original.final_text = "changed by another process";
+      const { evidence, decision } = await recover(s, { sleep: async () => {
+        const script = "const fs=require('node:fs');fs.writeFileSync(process.argv[1],process.argv[2]);fs.appendFileSync(process.argv[3],process.argv[4]);";
+        const child = spawnSync(process.execPath, ["-e", script, s.paths.result, JSON.stringify(original), s.paths.audit, "\n"], { encoding: "utf8" });
+        assert.equal(child.status, 0, child.stderr);
+      } });
+      assert.equal(evidence.result.state, "ok", "the initial read occurred before the other process changed the file");
+      assert.match(readFileSync(s.paths.result, "utf8"), /changed by another process/);
+      assert.equal(decision.action, "escalate_human");
+      assert.ok(hasReason(decision, /evidence_integrity_unverified/));
+    });
+  });
+
+  it("does not accept matching evidence read through a junction", async () => {
+    await scenario(async (s) => {
+      approvedEdit(s.repo);
+      writeCompleteRun(s);
+      const target = join(s.repo.art, "evidence-target");
+      const link = join(s.repo.art, "evidence-link");
+      mkdirSync(target);
+      writeFileSync(join(target, "result.json"), readFileSync(s.paths.result));
+      symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+      const { evidence } = await recover(s);
+      const redirected = assessResultFile(join(link, "result.json"));
+      assert.equal(redirected.state, "ok");
+      const decision = decideRecovery({ ...evidence, result: redirected });
+      assert.equal(decision.action, "escalate_human");
+      assert.ok(hasReason(decision, /evidence_integrity_unverified/));
+    });
+  });
+
+  it("does not accept evidence with an unverified NTFS alternate data stream", async (t) => {
+    if (process.platform !== "win32") return t.skip("NTFS alternate data streams require Windows");
+    await scenario(async (s) => {
+      approvedEdit(s.repo);
+      writeCompleteRun(s);
+      try {
+        writeFileSync(`${s.paths.result}:redline-probe`, "unverified stream");
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "EINVAL" || code === "ENOTSUP" || code === "ENOENT") return t.skip(`alternate streams unavailable: ${code}`);
+        throw error;
+      }
+      const { decision } = await recover(s);
+      assert.equal(decision.action, "escalate_human");
+      assert.ok(hasReason(decision, /evidence_integrity_unverified/));
     });
   });
 });
@@ -211,6 +297,40 @@ describe("recovery: completion evidence must agree", () => {
       assert.ok(hasReason(decision, /result file is missing/));
       assert.equal(decision.suggestedDisposition, "rejected_incomplete_run");
       neverContinues(decision);
+    });
+  });
+
+  it("escalates a truncated result and a corrupted completed JSONL stream", async () => {
+    await scenario(async (s) => {
+      approvedEdit(s.repo);
+      writeCompleteRun(s);
+      writeFileSync(s.paths.result, '{"schema_version":1,');
+      let decision = (await recover(s)).decision;
+      assert.equal(decision.action, "escalate_human");
+      assert.ok(hasReason(decision, /result file is unreadable/));
+      writeResult(s.paths.result, s);
+      appendFileSync(s.paths.jsonl, '{"type":');
+      decision = (await recover(s)).decision;
+      assert.equal(decision.action, "escalate_human");
+      assert.ok(hasReason(decision, /unparseable JSONL|incomplete final record/));
+    });
+  });
+
+  it("does not settle after a child exits during result and JSONL persistence", async () => {
+    await scenario(async (s) => {
+      approvedEdit(s.repo);
+      const script = "const fs=require('node:fs');fs.writeFileSync(process.argv[1],'{\"schema_version\":1,');fs.writeFileSync(process.argv[2],'{\"type\":\"run_outcome\"');process.exit(27);";
+      const child = spawnSync(process.execPath, ["-e", script, s.paths.result, s.paths.jsonl], { encoding: "utf8" });
+      assert.equal(child.status, 27, child.stderr);
+      healthyAudit(s);
+      s.ledger.recordExit({ code: child.status, signal: child.signal, observedAt: new Date(T0 + 120_000).toISOString() });
+      s.sessions.observation = sessionFound(s);
+      const { decision, evidence } = await recover(s);
+      assert.equal(decision.action, "escalate_human");
+      assert.ok(hasReason(decision, /result file is unreadable/));
+      applyRecoveryDecision(s.ledger, decision, evidence);
+      assert.notEqual(s.ledger.entry.phase, "settled");
+      assert.equal(s.ledger.entry.disposition, null);
     });
   });
 
@@ -527,6 +647,50 @@ describe("recovery: the ledger", () => {
       const { decision } = await recover(s);
       assert.equal(decision.action, "already_settled");
       assert.equal(decision.suggestedDisposition, "abandoned");
+    });
+  });
+
+  it("does not advertise a legacy accepted disposition as trusted", async () => {
+    await scenario(async (s) => {
+      const stored = JSON.parse(readFileSync(s.ledgerPath, "utf8")) as Record<string, unknown>;
+      const entry = stored.entry as Record<string, unknown>;
+      entry.phase = "settled";
+      entry.disposition = { value: "accepted_for_verification", reason: "legacy", at: new Date(T0).toISOString() };
+      const { digest: _digest, ...body } = stored;
+      stored.digest = sha256Hex(canonicalJson(body));
+      writeFileSync(s.ledgerPath, JSON.stringify(stored));
+      const { decision } = await recover(s);
+      assert.equal(decision.action, "already_settled");
+      assert.equal(decision.suggestedDisposition, null);
+      assert.ok(hasReason(decision, /legacy_acceptance_untrusted/));
+    });
+  });
+
+  it("refuses a caller-supplied acceptance before recording or settling it", async () => {
+    await scenario(async (s) => {
+      approvedEdit(s.repo);
+      writeCompleteRun(s);
+      const { decision, evidence } = await recover(s);
+      const before = JSON.stringify(s.ledger.entry);
+      assert.throws(() => applyRecoveryDecision(s.ledger, {
+        ...decision,
+        action: "accept_for_verification",
+        suggestedDisposition: "accepted_for_verification"
+      }, evidence), /cannot accept worker evidence/);
+      assert.equal(JSON.stringify(s.ledger.entry), before);
+    });
+  });
+
+  it("records an escalation without settling when evidence cannot be trusted", async () => {
+    await scenario(async (s) => {
+      approvedEdit(s.repo);
+      writeCompleteRun(s);
+      const { decision, evidence } = await recover(s);
+      assert.equal(decision.action, "escalate_human");
+      applyRecoveryDecision(s.ledger, decision, evidence);
+      assert.notEqual(s.ledger.entry.phase, "settled");
+      assert.equal(s.ledger.entry.disposition, null);
+      assert.equal(s.ledger.entry.recovery.lastDecision?.action, "escalate_human");
     });
   });
 
