@@ -287,7 +287,7 @@ export async function gatherRecoveryEvidence(deps: RecoveryDeps): Promise<Recove
   return { now: now.toISOString(), ledger, processes, session, result, jsonl, exitStatus: entry.worker.exit?.code ?? null, audit, worktree };
 }
 
-/** Records a decision; uncertain evidence remains unsettled for human review. It terminates nothing and resumes nothing. */
+/** Records a decision without settling the repair. It terminates nothing and resumes nothing. */
 export function applyRecoveryDecision(ledger: RepairLedger, decision: RecoveryDecision, evidence: RecoveryEvidence): void {
   if (decision.action === "accept_for_verification" || decision.suggestedDisposition === "accepted_for_verification") {
     throw new Error("cannot accept worker evidence without independently established integrity and provider-request completeness");
@@ -299,7 +299,4 @@ export function applyRecoveryDecision(ledger: RepairLedger, decision: RecoveryDe
     ledger.recordValidation({ outcome: v.status, at: v.checkedAt, violationCount: v.violations.length, incompleteCount: v.incomplete.length, stateDigest: v.stateDigest });
   }
   ledger.recordRecoveryDecision(record);
-  if (decision.action === "reject_and_discard") {
-    ledger.settle(decision.suggestedDisposition ?? "escalated_to_human", decision.reasons.join("; "));
-  }
 }

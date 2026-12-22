@@ -4,6 +4,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFile
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { applyRecoveryDecision, decideRecovery, gatherRecoveryEvidence, type RecoveryDecision, type RecoveryEvidence } from "../src/repair/recovery.ts";
+import { RepairLedger } from "../src/repair/ledger.ts";
 import type { ProcessInfo } from "../src/repair/process-identity.ts";
 import { assessResultFile } from "../src/repair/run-evidence.ts";
 import { canonicalJson, sha256Hex } from "../src/repair/util.ts";
@@ -641,12 +642,25 @@ describe("recovery: the ledger", () => {
     });
   });
 
-  it("reports an already settled repair without reconsidering it", async () => {
+  it("reports a legacy settled repair without reconsidering it", async () => {
     await scenario(async (s) => {
-      s.ledger.settle("abandoned", "operator");
+      const stored = JSON.parse(readFileSync(s.ledgerPath, "utf8")) as Record<string, unknown>;
+      const entry = stored.entry as Record<string, unknown>;
+      entry.phase = "settled";
+      entry.disposition = { value: "abandoned", reason: "legacy", at: new Date(T0).toISOString() };
+      const { digest: _digest, ...body } = stored;
+      stored.digest = sha256Hex(canonicalJson(body));
+      writeFileSync(s.ledgerPath, JSON.stringify(stored));
       const { decision } = await recover(s);
       assert.equal(decision.action, "already_settled");
       assert.equal(decision.suggestedDisposition, "abandoned");
+      s.ledger.close();
+      const legacy = RepairLedger.open(s.ledgerPath);
+      try {
+        assert.throws(() => legacy.recordSession({ lookup: "not_found", observedAt: "x" }), /final/);
+      } finally {
+        legacy.close();
+      }
     });
   });
 
@@ -694,7 +708,7 @@ describe("recovery: the ledger", () => {
     });
   });
 
-  it("applies a terminal decision by recording it and settling, without launching or killing anything", async () => {
+  it("records a rejection without settling, launching or killing anything", async () => {
     await scenario(async (s) => {
       approvedEdit(s.repo);
       writeFileSync(s.repo.at("src/other.js"), "export const other = 9;\n");
@@ -702,8 +716,8 @@ describe("recovery: the ledger", () => {
       const { decision, evidence } = await recover(s);
       applyRecoveryDecision(s.ledger, decision, evidence);
       const entry = s.ledger.entry;
-      assert.equal(entry.phase, "settled");
-      assert.equal(entry.disposition?.value, "rejected_scope_violation");
+      assert.equal(entry.phase, "validated");
+      assert.equal(entry.disposition, null);
       assert.equal(entry.validation?.outcome, "failed");
       assert.equal(entry.recovery.lastDecision?.action, "reject_and_discard");
       assert.equal(entry.invocation.count, 1);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, it } from "node:test";
 import type { RepairPlan, VerificationResult } from "../src/engine/types.ts";
-import { inspectLedger, LedgerCorruptError, LedgerStateError, RepairLedger, repairLedgerPath } from "../src/repair/ledger.ts";
+import { inspectLedger, LedgerCorruptError, LedgerStateError, RepairLedger, repairLedgerPath, type Disposition } from "../src/repair/ledger.ts";
 import { assertOutside, normalizeRepoPath, PathPolicyError } from "../src/repair/paths.ts";
 import { AuthorizationError, authorizeRepair, authorizeScope, computePlanDigest, isWorkerProtectedPath, repairEligibilityProblems, ScopeError } from "../src/repair/policy.ts";
 import { makeScenario, T0 } from "./repair-helpers.ts";
@@ -119,12 +119,12 @@ describe("repair ledger", () => {
       assert.equal(s.ledger.entry.phase, "validated");
       assert.throws(() => s.ledger.settle("accepted_for_verification", "not verified"), /cannot accept worker evidence/);
       s.ledger.recordRecoveryDecision({ action: "reject_and_discard", reasons: ["scope violation"], suggestedDisposition: "rejected_scope_violation", decidedAt: "x" });
-      s.ledger.settle("rejected_scope_violation", "scope violation");
-      assert.equal(s.ledger.entry.phase, "settled");
-      assert.equal(s.ledger.entry.disposition?.value, "rejected_scope_violation");
-      assert.equal(s.ledger.entry.sequence, 7);
+      assert.throws(() => s.ledger.settle("rejected_scope_violation", "scope violation"), /settlement is disabled/);
+      assert.equal(s.ledger.entry.phase, "validated");
+      assert.equal(s.ledger.entry.disposition, null);
+      assert.equal(s.ledger.entry.sequence, 6);
       const final = entry();
-      assert.ok(final.state === "ok" && final.entry.phase === "settled" && final.entry.sequence === 7);
+      assert.ok(final.state === "ok" && final.entry.phase === "validated" && final.entry.sequence === 6);
     } finally {
       s.cleanup();
     }
@@ -138,9 +138,25 @@ describe("repair ledger", () => {
       const intent = { sessionAlias: s.alias, markers: s.markers, resultFile: s.paths.result, jsonlFile: s.paths.jsonl, hookAuditPath: s.paths.audit, auditNonce: s.nonce, settingsFile: s.paths.settings, hooksFile: s.paths.hooks, deadlineAt: "d", tirionVersion: null };
       s.ledger.recordLaunchIntent(intent);
       assert.throws(() => s.ledger.recordLaunchIntent(intent), /already used its one worker launch/);
-      s.ledger.settle("abandoned", "test");
-      assert.throws(() => s.ledger.recordSession({ lookup: "not_found", observedAt: "x" }), /final/);
+      assert.throws(() => s.ledger.settle("abandoned", "test"), /settlement is disabled/);
       assert.equal(s.ledger.entry.invocation.continuationAllowed, false);
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it("refuses every settlement disposition without changing the ledger", () => {
+    const s = makeScenario({ stopAfter: "authorized" });
+    try {
+      const before = JSON.stringify(s.ledger.entry);
+      const dispositions: Disposition[] = [
+        "accepted_for_verification", "rejected_scope_violation", "rejected_unguarded", "rejected_sandbox_degraded",
+        "rejected_incomplete_run", "escalated_to_human", "never_launched", "abandoned"
+      ];
+      for (const disposition of dispositions) {
+        assert.throws(() => s.ledger.settle(disposition, "test"), LedgerStateError);
+        assert.equal(JSON.stringify(s.ledger.entry), before);
+      }
     } finally {
       s.cleanup();
     }

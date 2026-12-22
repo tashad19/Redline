@@ -80,7 +80,7 @@ const REPAIR_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const PHASES: readonly LedgerPhase[] = ["authorized", "launch_intended", "launched", "exited", "validated", "settled"];
 const MAX_HISTORY = 50;
 
-/** Allowed phase changes. A repair only moves forward; `settled` is final and is reachable from every earlier phase. */
+/** Legacy settled entries are final; new settlement is disabled even though the historical transitions remain readable. */
 const TRANSITIONS: Record<LedgerPhase, readonly LedgerPhase[]> = {
   authorized: ["launch_intended", "settled"],
   launch_intended: ["launched", "settled"],
@@ -349,15 +349,10 @@ export class RepairLedger {
     });
   }
 
-  settle(disposition: Disposition, reason: string): void {
+  settle(disposition: Disposition, _reason: string): void {
     if (disposition === "accepted_for_verification") {
       throw new LedgerStateError("cannot accept worker evidence without independently established integrity and provider-request completeness");
     }
-    this.#update(
-      (draft) => {
-        draft.disposition = { value: disposition, reason, at: this.#now().toISOString() };
-      },
-      { phase: "settled" }
-    );
+    throw new LedgerStateError("repair settlement is disabled pending an independently reviewed broker");
   }
 }
