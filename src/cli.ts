@@ -57,6 +57,9 @@ GitHub (read-only): investigate real failed workflow runs of GITHUB_REPOSITORY, 
                                 Run ids are derived from the workflow run, so --run-id and --fixture do not apply.
                                 State (ledger, watcher log, one run directory per failure) is under --runs-dir.
 
+Night Digest (local, read-only inputs):
+  --night-digest --runs-dir <dir>   Summarize an existing session into <dir>/night-digest.html without launching a model or worker.
+
 Repair authorization (local files only; no worker is launched):
   --export-repair-handoff           Export a verified handoff from a finished run checkpoint; requires --run-id.
   --authorize-repair <digest>       Record authorization for the exact full plan digest; requires --run-id.
@@ -142,6 +145,7 @@ async function main(): Promise<number> {
       options: {
         "run-id": { type: "string" },
         "runs-dir": { type: "string" },
+        "night-digest": { type: "boolean" },
         fixture: { type: "string" },
         github: { type: "boolean" },
         watch: { type: "boolean" },
@@ -194,6 +198,28 @@ async function main(): Promise<number> {
     if (!(error instanceof PathBoundaryError)) throw error;
     console.error(`configuration error: ${error.message}`);
     return EXIT.usage;
+  }
+
+  if (values["night-digest"]) {
+    if (values["runs-dir"] === undefined) {
+      console.error("--night-digest requires --runs-dir <directory>");
+      return EXIT.usage;
+    }
+    const incompatible = Object.keys(values).find((key) => key !== "night-digest" && key !== "runs-dir" && values[key as keyof typeof values] !== undefined);
+    if (incompatible !== undefined) {
+      console.error(`--${incompatible} cannot be used with --night-digest`);
+      return EXIT.usage;
+    }
+    try {
+      const { writeNightDigest } = await import("./digest/index.ts");
+      const output = writeNightDigest(runsDir);
+      console.log(`Night Digest: ${output}`);
+      return EXIT.ok;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") console.error("Night Digest: the runs directory does not exist.");
+      else console.error("Night Digest could not read the selected directory or safely write its output.");
+      return EXIT.usage;
+    }
   }
 
   const repairing = values["run-repair"] === true || values["review-repair"] === true || values["decide-repair"] !== undefined;

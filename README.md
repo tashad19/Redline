@@ -29,7 +29,7 @@ npm run test:coverage # writes coverage/lcov.info for SonarQube
 ```
 
 Run `npm run dev` to watch and rebuild TypeScript during development.
-The SonarQube workflow runs the coverage command on Node.js 24 and Windows before scanning, so the Windows-only tests contribute to coverage. The optional installed-Tirion integration is disabled in CI.
+The SonarQube workflow runs the coverage command on Node.js 24 and Windows before scanning, so the Windows-only tests contribute to coverage.  It uses a dedicated runner temp directory to avoid Windows short-path aliases. The optional installed-Tirion integration is disabled in CI.
 
 On Windows PowerShell, if `npm` is blocked by the execution policy, use `npm.cmd` instead.
 
@@ -266,6 +266,20 @@ Exit codes in GitHub mode: `0` ok, `2` configuration or usage error, `3` an inve
 - Pull request descriptions and diffs are deliberately **not** fetched, and file contents are **not** given to the model or stored: only titles, author logins and file names reach it. The one exception is the read-only [failure localization](#failure-localisation-test-to-source) stage, which reads the failing test file and the files it imports to scan their import statements; the text is dropped after scanning. Log text and these names are still treated as untrusted data and are never instructions.
 - GitHub masks secrets in job logs, but Redline stores the retained log lines in checkpoints and reports under `runs/`, so keep that directory private.
 - The GitHub client was first tested against a loopback fake of the API and has since processed real failures of a repository the maintainer owns (`tashad19/dispatch-api`).
+
+## Night Digest
+
+After a monitoring session, generate a standalone HTML briefing from its existing local artifacts:
+
+```powershell
+node src/cli.ts --night-digest --runs-dir runs/six-hour-20261223-035829
+```
+
+Replace the directory with your session's runs directory, which must already exist inside the Redline project. The command writes `night-digest.html` there; it does not start a watcher, call a model, authorize a repair, or modify the input logs or morning reports. Re-running it replaces the previous digest with a deterministic rendering of the same evidence.
+
+The digest uses watcher logs, per-run checkpoint and execution history, morning reports, and recorded repair proposals and decisions where available. Session times come from recorded watcher starts and stops; missing or incomplete records remain unavailable. A verified plan is not a repair, a main-branch Sonar baseline is not PR validation, and an approval is not an application or merge. Fixture and simulated activity are labeled separately. Watcher lookback can include failures from before the session.
+
+The digest does not embed raw logs, Markdown, diffs or worker output, and filters common credential patterns and known environment values. This is **best-effort redaction, not a guarantee**: review the generated file before sharing it, and keep the original run artifacts private.
 
 ## SonarQube intelligence (read-only)
 

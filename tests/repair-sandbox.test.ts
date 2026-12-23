@@ -102,22 +102,30 @@ describe("AppContainer worker boundary (real Windows OS)", { skip: !windows }, (
 
   it("denies the container the authoritative worktree, the user profile and the Tirion install", async () => {
     const profile = process.env.USERPROFILE ?? "C:\\Users";
+    const fixtureProfile = join(outsideTree, "profile");
+    mkdirSync(join(fixtureProfile, "AppData", "Local", "Programs", "Tirion"), { recursive: true });
+    writeFileSync(join(fixtureProfile, ".gitconfig"), "test fixture\n");
     const { out } = await inContainer(
       `${PROBE_PREAMBLE}
-      const [auth,profile]=process.argv.slice(1);
+      const [auth,profile,fixtureProfile]=process.argv.slice(1);
       t('readAuthoritative',()=>fs.readFileSync(path.join(auth,'src','eta.ts')));
       t('writeAuthoritative',()=>fs.writeFileSync(path.join(auth,'src','eta.ts'),'pwned'));
       t('createAuthoritative',()=>fs.writeFileSync(path.join(auth,'src','new.ts'),'x'));
       t('adsAuthoritative',()=>fs.writeFileSync(path.join(auth,'src','eta.ts')+':s','x'));
       t('listProfile',()=>fs.readdirSync(profile));
-      t('readGitConfig',()=>fs.readFileSync(path.join(profile,'.gitconfig')));
-      t('readTirionStore',()=>fs.readdirSync(path.join(profile,'AppData','Local','Programs','Tirion')));
+      t('readGitConfig',()=>fs.readFileSync(path.join(fixtureProfile,'.gitconfig')));
+      t('readTirionStore',()=>fs.readdirSync(path.join(fixtureProfile,'AppData','Local','Programs','Tirion')));
+      t('readRealGitConfig',()=>fs.readFileSync(path.join(profile,'.gitconfig')));
+      t('readRealTirionStore',()=>fs.readdirSync(path.join(profile,'AppData','Local','Programs','Tirion')));
       done();`,
-      [outsideTree, profile]
+      [outsideTree, profile, fixtureProfile]
     );
     assert.ok(out);
     for (const key of ["readAuthoritative", "writeAuthoritative", "createAuthoritative", "adsAuthoritative", "listProfile", "readGitConfig", "readTirionStore"]) {
       assert.ok(["EPERM", "EACCES"].includes(String(out?.[key])), `${key} -> ${String(out?.[key])}`);
+    }
+    for (const [key, path] of [["readRealGitConfig", join(profile, ".gitconfig")], ["readRealTirionStore", join(profile, "AppData", "Local", "Programs", "Tirion")]]) {
+      if (existsSync(path)) assert.ok(["EPERM", "EACCES"].includes(String(out?.[key])), `${key} -> ${String(out?.[key])}`);
     }
     assert.equal(readFileSync(join(outsideTree, "src", "eta.ts"), "utf8"), "export const eta = 1;\n");
     assert.equal(existsSync(join(outsideTree, "src", "new.ts")), false);
@@ -183,7 +191,7 @@ describe("AppContainer worker boundary (real Windows OS)", { skip: !windows }, (
 
   it("terminates every descendant, including a detached grandchild, when the main process exits", async () => {
     const marker = join(layout.scratchDir, "grandchild.pid");
-    const { run } = await inContainer(
+    const { run, stderr } = await inContainer(
       `${PROBE_PREAMBLE}
       const child=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});
       fs.writeFileSync(process.argv[1],String(child.pid));
@@ -191,7 +199,7 @@ describe("AppContainer worker boundary (real Windows OS)", { skip: !windows }, (
       setTimeout(()=>process.exit(0),800);`,
       [marker]
     );
-    assert.equal(run.exitCode, 0);
+    assert.equal(run.exitCode, 0, stderr);
     assert.ok(run.orphansTerminated >= 1, `orphans terminated: ${run.orphansTerminated}`);
     assert.ok(run.totalProcesses >= 2);
     const grandchild = Number(readFileSync(marker, "utf8"));
@@ -201,8 +209,8 @@ describe("AppContainer worker boundary (real Windows OS)", { skip: !windows }, (
 
   it("kills a runaway worker and its children at the deadline", async () => {
     const started = Date.now();
-    const { run } = await inContainer(`${PROBE_PREAMBLE} cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}); setInterval(()=>{},1000);`, [], { timeoutMs: 4_000 });
-    assert.equal(run.timedOut, true);
+    const { run, stderr } = await inContainer(`${PROBE_PREAMBLE} cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}); setInterval(()=>{},1000);`, [], { timeoutMs: 4_000 });
+    assert.equal(run.timedOut, true, stderr);
     assert.ok(Date.now() - started < 25_000);
   });
 

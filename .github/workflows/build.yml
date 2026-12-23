@@ -28,7 +28,12 @@ jobs:
         run: npm run build
       - name: Type-check
         run: npm run typecheck
+      - name: Prepare test temp directory
+        run: New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\redline-tests"
       - name: Test with coverage
+        env:
+          TEMP: ${{ runner.temp }}\redline-tests
+          TMP: ${{ runner.temp }}\redline-tests
         run: npm run test:coverage
       - name: Verify coverage report
         run: |
