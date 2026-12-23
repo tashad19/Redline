@@ -32,8 +32,11 @@ function placeholder(id: string, event: RecordValue): IncidentEvidence {
 export function collectNightDigest(root: string): NightDigest {
   const warnings: string[] = [];
   const rootEntries = entries(root, warnings, true);
-  const watchRoot = join(root, "_state", "github");
-  const watchFiles = entries(watchRoot, warnings).filter((entry) => entry.file && entry.name.endsWith(".watch.log.jsonl"));
+  const stateRoot = join(root, "_state");
+  const watchRoot = join(stateRoot, "github");
+  const stateEntries = entries(stateRoot, warnings);
+  const watchFiles = stateEntries.some((entry) => entry.name === "github" && entry.directory)
+    ? entries(watchRoot, warnings).filter((entry) => entry.file && entry.name.endsWith(".watch.log.jsonl")) : [];
   const watchRecords: RecordValue[] = [];
   const watchSeen = new Set<string>();
   const openWatches = new Map<string, number>();

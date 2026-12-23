@@ -9,7 +9,7 @@ import { inspectJournal } from "../src/repair/broker-journal.ts";
 import { RepairBroker } from "../src/repair/broker.ts";
 import { addRuntimeFile, containerNameFor, prepareWorkerLayout, removeWorkerLayout, type WorkerLayout } from "../src/repair/sandbox.ts";
 import { ACCEPTANCE_BLOCKERS, runBrokeredRepair, type BrokeredRepairInput, type BrokeredRepairResult } from "../src/repair/supervisor.ts";
-import { sha256Hex } from "../src/repair/util.ts";
+import { isRecord, sha256Hex } from "../src/repair/util.ts";
 import { deleteContainer, ensureNativeHelper, type NativeHelper } from "../src/repair/winnative.ts";
 import { makeRepo, type TestRepo } from "./repair-helpers.ts";
 
@@ -115,8 +115,7 @@ describe("brokered repair pipeline (real container, scripted stand-in worker)", 
     ["a deleted authorized file", "require('fs').unlinkSync('src/eta.js');", "file_deleted"],
     ["a renamed authorized file", "require('fs').renameSync('src/eta.js','src/eta2.js');", "file_deleted"],
     ["a hard link to the authorized file", `${EDIT} require('fs').linkSync('src/eta.js','src/alias.js');`, "scratch_hard_links"],
-    ["an alternate data stream on the authorized file", `${EDIT} require('fs').writeFileSync('src/eta.js:hidden','payload');`, "scratch_alternate_streams"],
-    ["a junction (created by the worker inside the container) replacing the source directory", "const fs=require('fs'),path=require('path');fs.rmSync('src',{recursive:true});fs.mkdirSync('decoy');fs.writeFileSync('decoy/eta.js','export const eta = 99;\\n');fs.symlinkSync(path.join(process.cwd(),'decoy'),'src','junction');", "reparse_point"]
+    ["an alternate data stream on the authorized file", `${EDIT} require('fs').writeFileSync('src/eta.js:hidden','payload');`, "scratch_alternate_streams"]
   ];
   for (const [name, script, code] of violations) {
     it(`voids the whole run and applies nothing when the worker leaves ${name}`, async () => {
@@ -131,6 +130,42 @@ describe("brokered repair pipeline (real container, scripted stand-in worker)", 
       }
     });
   }
+
+  it("applies nothing when the worker replaces the source directory with a junction or the OS denies its creation", async () => {
+    const a = await attempt(`
+      const fs=require('fs'),path=require('path');
+      fs.rmSync('src',{recursive:true});
+      fs.mkdirSync('decoy');
+      fs.writeFileSync('decoy/eta.js','export const eta = 99;\\n');
+      try { fs.symlinkSync(path.join(process.cwd(),'decoy'),'src','junction'); }
+      catch(error) {
+        if (error.syscall !== 'symlink' || !['EPERM','EACCES'].includes(error.code)) throw error;
+        console.log(JSON.stringify({ operation: 'junction', blockedByOs: true, code: error.code }));
+        process.exit(73);
+      }
+    `);
+    try {
+      const run = a.result.run;
+      assert.ok(run);
+      const stderr = readFileSync(run.stderrFile, "utf8");
+      if (a.result.status === "worker_failed") {
+        assert.equal(run.exitCode, 73, stderr);
+        const reported: unknown = JSON.parse(readFileSync(run.stdoutFile, "utf8"));
+        assert.ok(isRecord(reported));
+        assert.ok(reported.code === "EPERM" || reported.code === "EACCES");
+        assert.deepEqual(reported, { operation: "junction", blockedByOs: true, code: reported.code });
+        assert.deepEqual(a.result.decisions, []);
+      } else {
+        assert.equal(a.result.status, "rejected_violations", stderr);
+        assert.ok(a.result.violations.some((violation) => violation.code.includes("reparse_point")), JSON.stringify(a.result.violations));
+      }
+      assert.equal(a.result.accepted, false);
+      assert.equal(readFileSync(a.repo.at("src/eta.js"), "utf8"), SOURCE, "no attempted attack may change the authoritative source");
+      unchangedExceptEta(a.repo);
+    } finally {
+      a.cleanup();
+    }
+  });
 
   it("voids the run when a junction to a decoy OUTSIDE the scratch replaces the source directory (planted by the test after the worker exits)", async () => {
     const decoy = join(base, `decoy-${(counter += 1)}`);

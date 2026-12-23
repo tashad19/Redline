@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -216,41 +216,57 @@ describe("native helper: handle-based replacement (real NTFS)", { skip: !windows
     const decoyDir = join(root, `decoy-${(counter += 1)}`);
     mkdirSync(decoyDir);
     writeFileSync(join(decoyDir, "eta.ts"), SOURCE);
+    const stopFile = join(r.dir, "stop");
     const swapper = spawn(process.execPath, ["-e", `
       const fs=require('fs');const dir=${JSON.stringify(r.dir)};const decoy=${JSON.stringify(decoyDir)};
+      const expected = error => ['EPERM','EACCES','EBUSY','ENOENT'].includes(error.code);
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      const restore = operation => {
+        const deadline=Date.now()+5000;
+        for (;;) {
+          try { operation(); return; }
+          catch(error) {
+            if (!['EPERM','EACCES','EBUSY'].includes(error.code) || Date.now()>=deadline) throw error;
+            Atomics.wait(pause,0,0,10);
+          }
+        }
+      };
       let n=0;const end=Date.now()+6000;
-      while(Date.now()<end){
-        try{fs.renameSync(dir+'\\\\src',dir+'\\\\src_hold');try{fs.symlinkSync(decoy,dir+'\\\\src','junction');}catch{}
-          try{fs.rmSync(dir+'\\\\src',{recursive:false,force:true});}catch{}
-          try{fs.renameSync(dir+'\\\\src_hold',dir+'\\\\src');}catch{}}catch{}
-        n++;
+      while(Date.now()<end && !fs.existsSync(${JSON.stringify(stopFile)})){
+        try { fs.renameSync(dir+'\\\\src',dir+'\\\\src_hold'); }
+        catch(error) { if (expected(error)) continue; throw error; }
+        try { fs.symlinkSync(decoy,dir+'\\\\src','junction'); n++; }
+        catch(error) { if (!expected(error)) throw error; }
+        finally {
+          // Failed junction creation can leave its empty directory behind.
+          restore(() => {
+            try { fs.rmdirSync(dir+'\\\\src'); }
+            catch(error) { if (error.code !== 'ENOENT') throw error; }
+          });
+          restore(() => fs.renameSync(dir+'\\\\src_hold',dir+'\\\\src'));
+        }
       }
-      process.stdout.write('done '+n);`], { stdio: ["ignore", "pipe", "ignore"] });
+      process.stdout.write(String(n));`], { stdio: ["ignore", "pipe", "pipe"] });
     const stopped = once(swapper, "close");
-    let applied = 0;
+    let stdout = "", stderr = "";
+    swapper.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
+    swapper.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
     try {
       for (let i = 0; i < 12; i += 1) {
         const current = inspectFile(helper, r.dir, "src/eta.ts", { maxBytes: 4096 });
         if (!current.ok) continue;
         const contentFile = content(`n${i}.ts`, `export const eta = ${i + 10};\n`);
         const outcome = replaceFile(helper, { root: r.dir, rel: "src/eta.ts", expectSha256: current.sha256, expectFileId: current.fileId, contentFile, preImageOut: null });
-        if (outcome.ok) applied += 1;
-        else assert.ok(["not_found", "reparse_point", "path_mismatch", "sharing_violation", "access_denied", "io_error"].includes(outcome.code), outcome.code);
+        if (!outcome.ok) assert.ok(["not_found", "reparse_point", "path_mismatch", "sharing_violation", "access_denied", "io_error"].includes(outcome.code), outcome.code);
       }
     } finally {
-      swapper.kill();
+      writeFileSync(stopFile, "");
       await stopped;
     }
+    assert.equal(swapper.exitCode, 0, stderr);
+    assert.ok(Number(stdout) > 0, "the race must exercise at least one successful junction swap");
     assert.equal(readFileSync(join(decoyDir, "eta.ts"), "utf8"), SOURCE, "the file behind the junction must never be written");
-    if (existsSync(r.at("src_hold"))) {
-      if (existsSync(r.at("src"))) {
-        assert.ok(lstatSync(r.at("src")).isSymbolicLink());
-        rmSync(r.at("src"));
-      }
-      renameSync(r.at("src_hold"), r.at("src"));
-    }
     const final = readFileSync(r.at("src/eta.ts"), "utf8");
     assert.match(final, /^export const eta = \d+;\n$/, "the real file is never left torn");
-    assert.ok(applied >= 0);
   });
 });

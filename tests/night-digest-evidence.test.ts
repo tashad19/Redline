@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { collectNightDigest } from "../src/digest/collect.ts";
@@ -165,6 +166,31 @@ describe("Night Digest evidence accounting", () => {
     assert.match(renderNightDigest(digest), /hook error or fatal warning/i);
   }));
 
+  it("does not treat a malformed authorization artifact as proof that authorization is absent", () => withRoot((root) => {
+    run(root, "run-missing-auth", 11, "fix_plan_verified");
+    run(root, "run-malformed-auth", 12, "fix_plan_verified");
+    put(root, "run-malformed-auth/repair/authorization.json", "{incomplete");
+    const digest = collectNightDigest(root);
+    assert.match(digest.attention.join(" "), /run-missing-auth:.*no authorization artifact/i);
+    assert.match(digest.attention.join(" "), /run-malformed-auth:.*authorization status is not independently established/i);
+    assert.doesNotMatch(digest.attention.find((item) => item.startsWith("run-malformed-auth:")) ?? "", /no authorization artifact/i);
+    assert.match(digest.warnings.join(" "), /malformed or incomplete JSON/i);
+  }));
+
+  it("does not follow a linked repair directory", (t) => withRoot((root) => {
+    run(root, "run-linked", 13, "fix_plan_verified");
+    json(root, "target/attempts/attempt-one/proposal.json", proposal("run-linked", true));
+    try { symlinkSync(join(root, "target"), join(root, "run-linked", "repair"), "junction"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") { t.skip("symbolic links are unavailable on this host"); return; }
+      throw error;
+    }
+    const digest = collectNightDigest(root);
+    assert.equal(value(digest.metrics, "Repair attempts"), "0");
+    assert.match(digest.warnings.join(" "), /symbolic links|unreadable/i);
+    assert.match(digest.attention.join(" "), /authorization status is not independently established/i);
+  }));
+
   it("rejects malformed or timezone-less dates and unsafe GitHub links", () => {
     assert.equal(timestamp("2026-02-31T00:00:00Z"), null);
     assert.equal(timestamp("2026-01-01T00:00:00"), null);
@@ -172,6 +198,21 @@ describe("Night Digest evidence accounting", () => {
     assert.equal(githubUrl("https://github.com/acme/app/actions/runs/12345678901"), "https://github.com/acme/app/actions/runs/12345678901");
     assert.equal(githubUrl("https://github.com/acme/app?token=private"), null);
     assert.equal(githubUrl("https://attacker.example/acme/app"), null);
+  });
+
+  it("allows the public GitHub Actions origin without disclosing environment secrets in links", () => {
+    const moduleUrl = new URL("../src/digest/input.ts", import.meta.url).href;
+    const output = execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import { githubUrl } from ${JSON.stringify(moduleUrl)};
+      console.log(JSON.stringify([
+        githubUrl("https://github.com/acme/app/actions/runs/9005"),
+        githubUrl("https://github.com/acme/private-link-canary"),
+        githubUrl("https://github.com/acme/%70rivate-link-canary"),
+        githubUrl("https://github.com/acme/app?token=private-link-canary"),
+        githubUrl("https://attacker.example/acme/app")
+      ]));
+    `], { encoding: "utf8", env: { ...process.env, GITHUB_SERVER_URL: "https://github.com", REDLINE_TEST_SECRET: "private-link-canary" } });
+    assert.deepEqual(JSON.parse(output), ["https://github.com/acme/app/actions/runs/9005", null, null, null, null]);
   });
 
   it("records malformed and missing evidence instead of assuming success", () => withRoot((root) => {

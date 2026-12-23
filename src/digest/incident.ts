@@ -93,11 +93,11 @@ function decisionFor(dir: string, proposal: RecordValue, warnings: string[]): { 
   return { state: decision.decision, note: string(decision.note), at: timestamp(decision.decidedAt) };
 }
 
-function attemptDetails(runDir: string, runName: string, warnings: string[], source: DigestIncident["source"]): {
+function attemptDetails(runDir: string, runName: string, warnings: string[], source: DigestIncident["source"], repairEntries: ReturnType<typeof entries>): {
   sections: DigestSection[]; timeline: DigestTimelineEvent[]; attention: string[]; attempts: number; validated: number; rejected: number; pending: number; latest: string | null; latestProposal: RecordValue;
 } {
   const root = join(runDir, "repair", "attempts");
-  const dirs = entries(root, warnings).filter((entry) => entry.directory);
+  const dirs = repairEntries.some((entry) => entry.name === "attempts" && entry.directory) ? entries(root, warnings).filter((entry) => entry.directory) : [];
   const sections: DigestSection[] = [];
   const timeline: DigestTimelineEvent[] = [];
   const attention: string[] = [];
@@ -169,7 +169,10 @@ export function loadIncident(runDir: string, name: string, warnings: string[]): 
   if (reportFile === null && Object.keys(checkpointReport).length) warnings.push(`${runName}: using the checkpoint's report snapshot because the report file is unavailable.`);
   const failure = content(nodes, "load_failure");
   const source = provenance(failure, input, logs, name, report);
-  const attempts = attemptDetails(runDir, name, warnings, source);
+  const warningCount = warnings.length;
+  const repairEntries = entries(join(runDir, "repair"), warnings);
+  const repairDirectoryTrusted = warnings.length === warningCount;
+  const attempts = attemptDetails(runDir, name, warnings, source, repairEntries);
   const proposal = attempts.latestProposal;
   const proposalCi = object(proposal.ci), proposalDiagnosis = object(proposal.diagnosis), proposalPlan = object(proposal.plan);
   const investigation = Object.keys(content(nodes, "investigate_failure")).length ? content(nodes, "investigate_failure") : proposalDiagnosis;
@@ -220,13 +223,14 @@ export function loadIncident(runDir: string, name: string, warnings: string[]): 
   const attention = [...attempts.attention];
   let pending = attempts.pending;
   const handoff = object(report.repairHandoff);
-  const auth = readJson(join(runDir, "repair", "authorization.json"), warnings);
+  const authorizationAbsent = repairDirectoryTrusted && !repairEntries.some((entry) => entry.name === "authorization.json");
+  if (repairEntries.some((entry) => entry.name === "authorization.json" && entry.file)) readJson(join(runDir, "repair", "authorization.json"), warnings);
   if (escalated) attention.push(`${runName}: escalated — ${string(plan.safetyRationale) ?? string(plan.summary) ?? string(report.headline) ?? "human review is required; the reason is unavailable"}.`);
   if (reportedOutcome === "verification_failed" || verificationConflict) attention.push(`${runName}: plan verification failed or conflicts with the report; review recorded checks before proceeding.`);
   if (reportFile === null) attention.push(`${runName}: the morning report is missing or malformed; review the checkpoint and execution log.`);
   if (verified && attempts.attempts === 0) {
-    if (handoff.eligible === true && auth === null) { pending++; attention.push(`${runName}: a plan is verified and awaits human authorization; no repair attempt is recorded.`); }
-    else attention.push(`${runName}: a plan is verified, but no repair attempt is recorded; inspect the handoff before proceeding.`);
+    if (handoff.eligible === true && authorizationAbsent) { pending++; attention.push(`${runName}: a plan is verified and no authorization artifact or repair attempt is recorded; review the handoff.`); }
+    else attention.push(`${runName}: a plan is verified, but no repair attempt is recorded; authorization status is not independently established, so inspect the handoff before proceeding.`);
   }
   if (Array.isArray(handoff.blockedReasons) && handoff.blockedReasons.length) attention.push(`${runName}: handoff blocked — ${strings(handoff.blockedReasons).join("; ")}.`);
   const unresolved = reportFile === null || reportedOutcome === null || reportedOutcome === "verification_failed" || verificationConflict || escalated || attempts.attention.length > 0 || (verified && attempts.attempts === 0);

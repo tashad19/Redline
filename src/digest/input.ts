@@ -42,10 +42,12 @@ export function timestamp(value: unknown): string | null {
 
 /** Only original GitHub links, with no userinfo, query or fragment, are suitable for a shareable HTML report. */
 export function githubUrl(value: unknown): string | null {
-  if (typeof value !== "string" || knownEnvironmentValues.some((secret) => value.includes(secret))) return null;
+  if (typeof value !== "string") return null;
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.hostname.toLowerCase() !== "github.com" || url.port || url.username || url.password || url.search || url.hash) return null;
+    // GitHub Actions exposes this public origin as GITHUB_SERVER_URL.
+    if (knownEnvironmentValues.some((secret) => secret !== url.origin && value.includes(secret))) return null;
     // Check decoded path segments individually; joining them would mistake normal long GitHub paths for opaque credentials.
     if (url.pathname.split("/").some((part) => { const decoded = decodeURIComponent(part); return clean(decoded, 4096) !== decoded; })) return null;
     return url.href;

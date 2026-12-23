@@ -189,11 +189,12 @@ describe("AppContainer worker boundary (real Windows OS)", { skip: !windows }, (
     assert.ok(isSecretPath(".env.local") && isSecretPath("config/server.pem") && !isSecretPath("src/eta.ts"));
   });
 
+  // Inherit the worker's handles: some hosted AppContainers cannot open NUL for stdio: "ignore".
   it("terminates every descendant, including a detached grandchild, when the main process exits", async () => {
     const marker = join(layout.scratchDir, "grandchild.pid");
     const { run, stderr } = await inContainer(
       `${PROBE_PREAMBLE}
-      const child=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});
+      const child=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'inherit'});
       fs.writeFileSync(process.argv[1],String(child.pid));
       child.unref();
       setTimeout(()=>process.exit(0),800);`,
@@ -209,7 +210,7 @@ describe("AppContainer worker boundary (real Windows OS)", { skip: !windows }, (
 
   it("kills a runaway worker and its children at the deadline", async () => {
     const started = Date.now();
-    const { run, stderr } = await inContainer(`${PROBE_PREAMBLE} cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'}); setInterval(()=>{},1000);`, [], { timeoutMs: 4_000 });
+    const { run, stderr } = await inContainer(`${PROBE_PREAMBLE} cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit'}); setInterval(()=>{},1000);`, [], { timeoutMs: 4_000 });
     assert.equal(run.timedOut, true, stderr);
     assert.ok(Date.now() - started < 25_000);
   });
@@ -220,11 +221,12 @@ describe("AppContainer worker boundary (real Windows OS)", { skip: !windows }, (
       layout,
       attempt: `bomb${(attemptCounter += 1)}`,
       exe: nodeExe,
-      args: ["-e", `const cp=require('child_process');for(let i=0;i<40;i++){try{cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});}catch(e){}}setTimeout(()=>process.exit(0),1500);`],
+      args: ["-e", `const cp=require('child_process');for(let i=0;i<40;i++){try{cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit'});}catch(e){}}setTimeout(()=>process.exit(0),1500);`],
       timeoutMs: 30_000,
       maxProcesses: 6
     });
     assert.ok(limited.totalProcesses <= 8, `processes created: ${limited.totalProcesses}`);
+    assert.ok(limited.totalProcesses >= 2, "the probe must actually create a descendant");
   });
 
   it("does NOT protect against another process of the same Windows user (documented limitation)", () => {
