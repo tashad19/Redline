@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -92,6 +93,26 @@ function assertSelfContained(html: string): void {
 }
 
 describe("night digest CLI", () => {
+  it("restricts styling to its own hashed stylesheet, with no inline style attributes or 'unsafe-inline'", async () => withRuns(async (dir) => {
+    const files = report(dir, RUN, "Widget incident diagnosis", "> Source: **real GitHub API data** for `acme/widget` run 9001 (attempt 1), fetched read-only.");
+    files.push(put(dir, "_state/github/acme__widget.watch.log.jsonl", [
+      watchRecord("watch.started"),
+      watchRecord("run.completed", { runId: 9001, attempt: 1, redlineRunId: RUN, outcome: "fix_plan_verified", mode: "fresh" }),
+      watchRecord("watch.stopped", { ts: "2026-12-20T23:47:11.116Z" })
+    ].map((record) => JSON.stringify(record)).join("\n") + "\n"));
+    const { html } = await digest(dir);
+    const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html)?.[1] ?? "";
+    const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)];
+    assert.equal(styles.length, 1);
+    const hash = createHash("sha256").update(styles[0]?.[1] ?? "", "utf8").digest("base64");
+    assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval/);
+    assert.match(policy, /default-src 'none'/);
+    assert.ok(policy.includes(`style-src 'sha256-${hash}';`), policy);
+    assert.doesNotMatch(html, /\sstyle\s*=/i);
+    assert.match(styles[0]?.[1] ?? "", /\.w-\d+(?:p\d+)? \{ width: \d+(?:\.\d+)?%; \}/);
+    assert.match(styles[0]?.[1] ?? "", /\.l-\d+(?:p\d+)? \{ left: \d+(?:\.\d+)?%; \}/);
+  }));
+
   it("writes a self-contained digest for an empty runs directory", async () => withRuns(async (dir) => {
     const { html } = await digest(dir);
     assertSelfContained(html);

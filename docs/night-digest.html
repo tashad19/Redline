@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-8KH3cAyTqFDjopPgw2URdOOJkPgnFaoXDiCXny6YzPQ='; base-uri 'none'; form-action 'none'">
   <title>Night Digest | Redline</title>
   <style>
 :root { color-scheme: dark; --bg: #0A0A0B; --panel: #131316; --panel2: #1B1B20; --line: #2A2A31; --line2: #3A3A44; --text: #EDEDED; --dim: #A3A3AD; --faint: #55555E; --red: #FF2D2D; --red-soft: #FF8A8A; --green: #3DDC84; --amber: #FFB020; --blue: #7DB8FF; --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace; }
@@ -67,6 +67,7 @@ dd { margin-top: 6px; overflow-wrap: anywhere; }
 
 .section { margin-top: 56px; }
 .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 14px; margin-bottom: 18px; }
+.section-head.spaced { margin-top: 34px; }
 h2 { display: flex; align-items: center; gap: 12px; font-size: 1.4rem; letter-spacing: -.03em; }
 h2::before { content: ''; width: 4px; height: 1.1em; border-radius: 2px; background: var(--red); box-shadow: 0 0 10px rgba(255,45,45,.6); }
 .section-head p { color: var(--dim); font-size: .85rem; }
@@ -220,6 +221,17 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10
   *, *::before, *::after { animation: none !important; transition: none !important; }
   html { scroll-behavior: auto; }
 }
+.l-0p00 { left: 0.00%; }
+.l-0p69 { left: 0.69%; }
+.l-100p00 { left: 100.00%; }
+.l-1p99 { left: 1.99%; }
+.l-2p44 { left: 2.44%; }
+.l-3p05 { left: 3.05%; }
+.l-98p09 { left: 98.09%; }
+.w-0 { width: 0%; }
+.w-100 { width: 100%; }
+.w-25 { width: 25%; }
+.w-75 { width: 75%; }
 </style>
 </head>
 <body>
@@ -241,7 +253,7 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10
       <div><dt>Duration</dt><dd>8h 15m 49s</dd></div>
     </dl>
     <figure class="strip" aria-label="Recorded events across the session">
-    <div class="strip-plot"><span class="tick tone-neutral" style="left:0.00%" title="Watcher started · 22:28:40 UTC"></span><span class="tick tone-neutral" style="left:0.00%" title="Investigation started · 22:28:40 UTC"></span><span class="tick tone-neutral" style="left:0.00%" title="Execution started · 22:28:40 UTC"></span><span class="tick tone-good" style="left:0.69%" title="Execution finished · 22:32:04 UTC"></span><span class="tick tone-neutral" style="left:0.69%" title="Investigation completed · 22:32:04 UTC"></span><span class="tick tone-neutral" style="left:0.69%" title="Investigation started · 22:32:04 UTC"></span><span class="tick tone-neutral" style="left:0.69%" title="Execution started · 22:32:04 UTC"></span><span class="tick tone-good" style="left:1.99%" title="Execution finished · 22:38:32 UTC"></span><span class="tick tone-neutral" style="left:1.99%" title="Investigation completed · 22:38:32 UTC"></span><span class="tick tone-neutral" style="left:1.99%" title="Investigation started · 22:38:32 UTC"></span><span class="tick tone-neutral" style="left:1.99%" title="Execution started · 22:38:32 UTC"></span><span class="tick tone-good" style="left:2.44%" title="Execution finished · 22:40:47 UTC"></span><span class="tick tone-neutral" style="left:2.44%" title="Investigation completed · 22:40:47 UTC"></span><span class="tick tone-neutral" style="left:2.44%" title="Investigation started · 22:40:47 UTC"></span><span class="tick tone-neutral" style="left:2.44%" title="Execution started · 22:40:47 UTC"></span><span class="tick tone-good" style="left:3.05%" title="Execution finished · 22:43:46 UTC"></span><span class="tick tone-neutral" style="left:3.05%" title="Investigation completed · 22:43:46 UTC"></span><span class="tick tone-bad" style="left:98.09%" title="Monitoring poll failed · 06:35:02 UTC"></span><span class="tick tone-neutral" style="left:100.00%" title="Watcher stopped · 06:44:29 UTC"></span><span class="strip-line"></span></div>
+    <div class="strip-plot"><span class="tick tone-neutral l-0p00" title="Watcher started · 22:28:40 UTC"></span><span class="tick tone-neutral l-0p00" title="Investigation started · 22:28:40 UTC"></span><span class="tick tone-neutral l-0p00" title="Execution started · 22:28:40 UTC"></span><span class="tick tone-good l-0p69" title="Execution finished · 22:32:04 UTC"></span><span class="tick tone-neutral l-0p69" title="Investigation completed · 22:32:04 UTC"></span><span class="tick tone-neutral l-0p69" title="Investigation started · 22:32:04 UTC"></span><span class="tick tone-neutral l-0p69" title="Execution started · 22:32:04 UTC"></span><span class="tick tone-good l-1p99" title="Execution finished · 22:38:32 UTC"></span><span class="tick tone-neutral l-1p99" title="Investigation completed · 22:38:32 UTC"></span><span class="tick tone-neutral l-1p99" title="Investigation started · 22:38:32 UTC"></span><span class="tick tone-neutral l-1p99" title="Execution started · 22:38:32 UTC"></span><span class="tick tone-good l-2p44" title="Execution finished · 22:40:47 UTC"></span><span class="tick tone-neutral l-2p44" title="Investigation completed · 22:40:47 UTC"></span><span class="tick tone-neutral l-2p44" title="Investigation started · 22:40:47 UTC"></span><span class="tick tone-neutral l-2p44" title="Execution started · 22:40:47 UTC"></span><span class="tick tone-good l-3p05" title="Execution finished · 22:43:46 UTC"></span><span class="tick tone-neutral l-3p05" title="Investigation completed · 22:43:46 UTC"></span><span class="tick tone-bad l-98p09" title="Monitoring poll failed · 06:35:02 UTC"></span><span class="tick tone-neutral l-100p00" title="Watcher stopped · 06:44:29 UTC"></span><span class="strip-line"></span></div>
     <figcaption><span><time datetime="2026-12-22T22:28:40.134Z"><span class="ts-utc">2026-12-22 22:28:40 UTC</span><span class="ts-ist">2026-12-23 03:58 IST</span></time></span>
       <span class="strip-legend"><span class="lg tone-bad">problem</span><span class="lg tone-warn">attention</span><span class="lg tone-good">ok</span><span class="lg tone-neutral">other</span><span>Routine checkpoints are not drawn.</span></span>
       <span class="end"><time datetime="2026-12-23T06:44:29.991Z"><span class="ts-utc">2026-12-23 06:44:29 UTC</span><span class="ts-ist">2026-12-23 12:14 IST</span></time></span></figcaption></figure>
@@ -266,26 +278,26 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10
     <div class="section-head"><h2 id="outcomes-heading">Outcome breakdown</h2><p>Each stage counted on its own; a plan is never a repair</p></div>
     <ul class="bars"><li class="bar-row a-blue">
       <div class="bar-text"><span class="bar-label">Investigated failures</span><span class="bar-note">Diagnosis or investigation count recorded.</span></div>
-      <div class="bar-track"><span class="bar-fill" style="width:100%"></span></div>
+      <div class="bar-track"><span class="bar-fill w-100"></span></div>
       <span class="bar-value">4</span></li><li class="bar-row a-blue">
       <div class="bar-text"><span class="bar-label">Verified plans</span><span class="bar-note">Verification is a plan dry-run.</span></div>
-      <div class="bar-track"><span class="bar-fill" style="width:75%"></span></div>
+      <div class="bar-track"><span class="bar-fill w-75"></span></div>
       <span class="bar-value">3</span></li><li class="bar-row a-dim is-zero">
       <div class="bar-text"><span class="bar-label">Repair attempts</span><span class="bar-note">Recorded attempts; a directory alone does not establish worker launch.</span></div>
-      <div class="bar-track"><span class="bar-fill" style="width:0%"></span></div>
+      <div class="bar-track"><span class="bar-fill w-0"></span></div>
       <span class="bar-value">0</span></li><li class="bar-row a-green is-zero">
       <div class="bar-text"><span class="bar-label">Validated repairs</span><span class="bar-note">Recorded worker success and passing required local checks; human review still applies.</span></div>
-      <div class="bar-track"><span class="bar-fill" style="width:0%"></span></div>
+      <div class="bar-track"><span class="bar-fill w-0"></span></div>
       <span class="bar-value">0</span></li><li class="bar-row a-amber is-zero">
       <div class="bar-text"><span class="bar-label">Rejected attempts</span><span class="bar-note">Only decisions bound to the recorded proposal are counted.</span></div>
-      <div class="bar-track"><span class="bar-fill" style="width:0%"></span></div>
+      <div class="bar-track"><span class="bar-fill w-0"></span></div>
       <span class="bar-value">0</span></li><li class="bar-row a-red">
       <div class="bar-text"><span class="bar-label">Escalated cases</span><span class="bar-note">Human decision is required.</span></div>
-      <div class="bar-track"><span class="bar-fill" style="width:25%"></span></div>
+      <div class="bar-track"><span class="bar-fill w-25"></span></div>
       <span class="bar-value">1</span></li><li class="bar-row a-amber">
       <div class="bar-text"><span class="bar-label">Unresolved incidents</span><span class="bar-note">Missing evidence, escalations, failed verification or pending action.</span></div>
-      <div class="bar-track"><span class="bar-fill" style="width:100%"></span></div>
-      <span class="bar-value">4</span></li></ul><div class="section-head" style="margin-top:34px"><h2 id="boundary-heading">Where Redline stops</h2><p>Standing product policy, not a measurement of this session</p></div>
+      <div class="bar-track"><span class="bar-fill w-100"></span></div>
+      <span class="bar-value">4</span></li></ul><div class="section-head spaced"><h2 id="boundary-heading">Where Redline stops</h2><p>Standing product policy, not a measurement of this session</p></div>
     <div class="boundary"><article class="guard"><span class="guard-n">01</span><h3>A plan is not a repair</h3><p>A verified plan is a dry run. Nothing is repaired until a human authorizes it and a worker runs.</p></article><article class="guard"><span class="guard-n">02</span><h3>Humans decide</h3><p>Approval records a decision only. Redline does not commit, push, open pull requests or merge.</p></article><article class="guard"><span class="guard-n">03</span><h3>Protected paths stay off-limits</h3><p>Authentication, secrets, environment, migrations, CI, lockfiles, dependencies and infrastructure are denied or escalated.</p></article><article class="guard"><span class="guard-n">04</span><h3>Uncertainty escalates</h3><p>High-risk or unclear cases stop at a person instead of guessing.</p></article></div>
   </section>
   <section class="section" id="timeline" aria-labelledby="timeline-heading">
@@ -383,7 +395,7 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10
       <div class="inc-top"><div class="inc-id"><span class="inc-pr">PR #7</span><span class="inc-repo">[redacted]</span></div>
         <div class="badges"><span class="badge source-real">GitHub API recorded</span> <span class="badge warn"><span class="sr-only">Tone: warn. </span>Verified plan</span></div></div>
       <p class="inc-run">gh-dispatch-api-51178195065-a1-d7ef77</p>
-      <div class="gist"><p class="gist-outcome">A repair plan was verified and is ready for the coding worker; no code has been changed..</p><p class="gist-cause">Root cause (investigator assessment, not proven): The linter (ESLint) detected an explicit &#39;any&#39; type in the file `src/tracking/trackingNumber.ts` at line 9, which violates the rule `@typescript-eslint/no-explicit-any`..</p></div>
+      <div class="gist"><p class="gist-outcome">A repair plan was verified and is ready for the coding worker; no code has been changed..</p><p class="gist-cause">Root cause (investigator assessment, not proven): The linter (ESLint) detected an [redacted] &#39;any&#39; type in the file `src/tracking/trackingNumber.ts` at line 9, which violates the rule `@typescript-eslint/no-[redacted]-any`..</p></div>
       <ol class="stages" aria-label="Pipeline stages with recorded evidence"><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Investigated</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Localized</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Sonar</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Plan</span><span class="sr-only"> recorded</span></li><li class="st-stop"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Repair attempt</span><span class="sr-only"> not recorded</span></li><li class="st-none"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Human decision</span><span class="sr-only"> not recorded</span></li></ol><p class="stage-note">Nothing is recorded after: Plan.</p>
       <span class="inc-toggle"><span class="when-closed">Show evidence</span><span class="when-open">Hide evidence</span></span>
     </summary>
@@ -395,7 +407,7 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10
         <div><dt>Job</dt><dd>verify</dd></div>
         <div><dt>Job ID</dt><dd>158065456089</dd></div>
         <div><dt>Failed step</dt><dd>Lint</dd></div>
-      </dl><div class="sec-grid"><section class="sec"><h4>Investigation</h4><ul class="lines"><li>Recorded outcome: fix plan verified.</li><li>Report headline: A repair plan was verified and is ready for the coding worker; no code has been changed..</li><li>Category: lint; confidence: 95%.</li><li>Root cause (investigator assessment, not proven): The linter (ESLint) detected an explicit &#39;any&#39; type in the file `src/tracking/trackingNumber.ts` at line 9, which violates the rule `@typescript-eslint/no-explicit-any`..</li><li>Cited evidence (retained log lines):</li><li class="code">Line 176: ##[error]  9:37  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any</li></ul></section><section class="sec"><h4>Localization</h4><ul class="lines"><li>Localization: not applicable — no_failing_test_in_log.</li><li>Related source files not established.</li><li>Changed files in failure input: src/tracking/trackingNumber.ts.</li></ul></section><section class="sec"><h4>SonarQube</h4><ul class="lines"><li>Status: available; analysis scope: baseline main.</li><li>Analysis commit match to failing commit: different; quality gate: OK.</li><li class="note">Main-branch baseline only: this is not PR-specific validation or validation of a repair.</li><li>SonarQube has no analysis of pull request #7; these are the main-branch baseline figures, which say nothing about this change</li><li class="note">No repaired-code quality gate is established by the investigation report.</li></ul></section><section class="sec"><h4>Repair plan</h4><ul class="lines"><li>Action: attempt fix; risk: low; policy rule: lint-auto-fix.</li><li>Plan: Attempt a low-risk lint fix limited to src/tracking/trackingNumber.ts..</li><li>Expected scope: src/tracking/trackingNumber.ts.</li><li>Verification: passed (plan-dry-run).</li><li class="note">A verified plan is a dry run, not a repair or passing code checks.</li></ul></section></div>
+      </dl><div class="sec-grid"><section class="sec"><h4>Investigation</h4><ul class="lines"><li>Recorded outcome: fix plan verified.</li><li>Report headline: A repair plan was verified and is ready for the coding worker; no code has been changed..</li><li>Category: lint; confidence: 95%.</li><li>Root cause (investigator assessment, not proven): The linter (ESLint) detected an [redacted] &#39;any&#39; type in the file `src/tracking/trackingNumber.ts` at line 9, which violates the rule `@typescript-eslint/no-[redacted]-any`..</li><li>Cited evidence (retained log lines):</li><li class="code">Line 176: ##[error]  9:37  error  Unexpected any. Specify a different type  @typescript-eslint/no-[redacted]-any</li></ul></section><section class="sec"><h4>Localization</h4><ul class="lines"><li>Localization: not applicable — no_failing_test_in_log.</li><li>Related source files not established.</li><li>Changed files in failure input: src/tracking/trackingNumber.ts.</li></ul></section><section class="sec"><h4>SonarQube</h4><ul class="lines"><li>Status: available; analysis scope: baseline main.</li><li>Analysis commit match to failing commit: different; quality gate: OK.</li><li class="note">Main-branch baseline only: this is not PR-specific validation or validation of a repair.</li><li>SonarQube has no analysis of pull request #7; these are the main-branch baseline figures, which say nothing about this change</li><li class="note">No repaired-code quality gate is established by the investigation report.</li></ul></section><section class="sec"><h4>Repair plan</h4><ul class="lines"><li>Action: attempt fix; risk: low; policy rule: lint-auto-fix.</li><li>Plan: Attempt a low-risk lint fix limited to src/tracking/trackingNumber.ts..</li><li>Expected scope: src/tracking/trackingNumber.ts.</li><li>Verification: passed (plan-dry-run).</li><li class="note">A verified plan is a dry run, not a repair or passing code checks.</li></ul></section></div>
     </div>
   </details><details class="incident tone-bad" id="inc-3" open>
     <summary>

@@ -1,4 +1,14 @@
+import { createHash } from "node:crypto";
 import type { DigestIncident, DigestMetric, DigestTimelineEvent, NightDigest } from "./types.ts";
+
+/** Per-element percentages are emitted as classes in the stylesheet, so no inline style attribute (and no 'unsafe-inline') is needed. */
+type PercentRules = Map<string, string>;
+
+function percentClass(rules: PercentRules, property: "width" | "left", value: number | string): string {
+  const name = `${property === "width" ? "w" : "l"}-${String(value).replace(".", "p")}`;
+  rules.set(name, `.${name} { ${property}: ${value}%; }`);
+  return name;
+}
 
 const escapeHtml = (value: string): string =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -130,7 +140,7 @@ function tiles(items: DigestMetric[]): string {
 
 // -- Outcome breakdown ------------------------------------------------------
 
-function outcomes(items: DigestMetric[]): string {
+function outcomes(items: DigestMetric[], rules: PercentRules): string {
   if (items.length === 0) return emptyState("No outcome breakdown was reported.");
   const values = items.map((item) => count(item.value));
   const max = Math.max(1, ...values.map((value) => value ?? 0));
@@ -139,7 +149,7 @@ function outcomes(items: DigestMetric[]): string {
     const width = value === null ? 0 : Math.round((value / max) * 1000) / 10;
     return `<li class="bar-row a-${accent(item.label)}${value === 0 ? " is-zero" : ""}">
       <div class="bar-text"><span class="bar-label">${text(item.label)}</span><span class="bar-note">${text(item.detail)}</span></div>
-      <div class="bar-track"><span class="bar-fill" style="width:${width}%"></span></div>
+      <div class="bar-track"><span class="bar-fill ${percentClass(rules, "width", width)}"></span></div>
       <span class="bar-value">${text(item.value)}</span></li>`;
   }).join("");
   return `<ul class="bars">${rows}</ul>`;
@@ -174,7 +184,7 @@ function attention(items: string[], incidents: DigestIncident[]): string {
 
 const isRoutine = (event: DigestTimelineEvent): boolean => event.title === "Checkpoint saved" && event.tone === "neutral";
 
-function nightStrip(digest: NightDigest): string {
+function nightStrip(digest: NightDigest, rules: PercentRules): string {
   const start = parseTimestamp(digest.session.start), end = parseTimestamp(digest.session.end);
   if (start === null || end === null || end.getTime() <= start.getTime()) {
     return `<div class="strip">${emptyState("The recorded session window is incomplete, so the night strip is not drawn.")}</div>`;
@@ -187,7 +197,7 @@ function nightStrip(digest: NightDigest): string {
     const at = parseTimestamp(event.timestamp);
     if (at === null || at.getTime() < start.getTime() || at.getTime() > end.getTime()) { unplaced++; continue; }
     const left = (((at.getTime() - start.getTime()) / span) * 100).toFixed(2);
-    ticks.push(`<span class="tick tone-${toneClass(event.tone)}" style="left:${left}%" title="${escapeHtml(`${event.title} \u00b7 ${utc(at).clock} UTC`)}"></span>`);
+    ticks.push(`<span class="tick tone-${toneClass(event.tone)} ${percentClass(rules, "left", left)}" title="${escapeHtml(`${event.title} \u00b7 ${utc(at).clock} UTC`)}"></span>`);
   }
   const note = unplaced === 0 ? "" : `<p class="strip-note">${unplaced} event${unplaced === 1 ? "" : "s"} fall outside the recorded window or have no usable time and are not drawn.</p>`;
   return `<figure class="strip" aria-label="Recorded events across the session">
@@ -387,6 +397,7 @@ dd { margin-top: 6px; overflow-wrap: anywhere; }
 
 .section { margin-top: 56px; }
 .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 14px; margin-bottom: 18px; }
+.section-head.spaced { margin-top: 34px; }
 h2 { display: flex; align-items: center; gap: 12px; font-size: 1.4rem; letter-spacing: -.03em; }
 h2::before { content: ''; width: 4px; height: 1.1em; border-radius: 2px; background: var(--red); box-shadow: 0 0 10px rgba(255,45,45,.6); }
 .section-head p { color: var(--dim); font-size: .85rem; }
@@ -575,25 +586,31 @@ function boundary(): string {
     ["Protected paths stay off-limits", "Authentication, secrets, environment, migrations, CI, lockfiles, dependencies and infrastructure are denied or escalated."],
     ["Uncertainty escalates", "High-risk or unclear cases stop at a person instead of guessing."]
   ];
-  return `<div class="section-head" style="margin-top:34px"><h2 id="boundary-heading">Where Redline stops</h2><p>Standing product policy, not a measurement of this session</p></div>
+  return `<div class="section-head spaced"><h2 id="boundary-heading">Where Redline stops</h2><p>Standing product policy, not a measurement of this session</p></div>
     <div class="boundary">${guards.map(([title, body], position) => `<article class="guard"><span class="guard-n">0${position + 1}</span><h3>${escapeHtml(title)}</h3><p>${escapeHtml(body)}</p></article>`).join("")}</div>`;
 }
 
 /** Render the sanitized digest as a standalone, inert HTML document. */
 export function renderNightDigest(digest: NightDigest): string {
+  const rules: PercentRules = new Map();
   const open = digest.incidents.length <= 2;
   const incidents = digest.incidents.length === 0
     ? emptyState("No incidents were reported for this session.")
     : digest.incidents.map((item, position) => incident(item, position, open || item.tone === "bad")).join("");
+  const strip = nightStrip(digest, rules);
+  const outcomeBreakdown = outcomes(digest.outcomes, rules);
+  // The policy allows only this exact stylesheet, identified by its hash.
+  const stylesheet = `${styles}${[...rules.values()].sort().join("\n")}\n`;
+  const stylesheetHash = createHash("sha256").update(stylesheet, "utf8").digest("base64");
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-${stylesheetHash}'; base-uri 'none'; form-action 'none'">
   <title>Night Digest | Redline</title>
-  <style>${styles}</style>
+  <style>${stylesheet}</style>
 </head>
 <body>
   <a class="skip" href="#attention">Skip to what needs attention</a>
@@ -613,11 +630,11 @@ export function renderNightDigest(digest: NightDigest): string {
       <div><dt>Ended</dt><dd>${stamp(digest.session.end)}</dd></div>
       <div><dt>Duration</dt><dd>${text(digest.session.duration)}</dd></div>
     </dl>
-    ${nightStrip(digest)}
+    ${strip}
   </header>
   ${section("glance", "Night at a glance", "Recorded counts for the session", tiles(digest.metrics))}
   ${section("attention", "Human attention", "What a person needs to review next", attention(digest.attention, digest.incidents))}
-  ${section("outcomes", "Outcome breakdown", "Each stage counted on its own; a plan is never a repair", outcomes(digest.outcomes) + boundary())}
+  ${section("outcomes", "Outcome breakdown", "Each stage counted on its own; a plan is never a repair", outcomeBreakdown + boundary())}
   ${section("timeline", "Incident timeline", "Recognized times in UTC, with IST for convenience", timeline(digest.timeline))}
   ${section("incidents", "PR investigation details", "Evidence and context per incident", `<p class="legend">GitHub API recorded: source metadata identifies GitHub &middot; Fixture: simulated data &middot; Unknown: provenance not established. Source labels are based on recorded evidence. The stage tracker shows which stages have recorded evidence; it does not infer anything that was not recorded.</p>${incidents}`)}
   ${section("recovery", "Recovery and reliability", "Reported recovery activity", `<div class="panel">${list(digest.recovery, "No recovery activity was reported.")}</div><p class="callout">Recorded checkpoints and resumptions describe what happened in these runs. A recovery test or fixture does not prove unattended production reliability.</p>`)}
