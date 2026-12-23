@@ -24,15 +24,45 @@ export type PresentedLog = {
 };
 
 // ANSI colour/cursor sequences are common in CI logs and would otherwise stop a verbatim quote from matching.
-const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
+const ANSI_CSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/y;
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
+
+function stripAnsi(text: string): string {
+  const parts: string[] = [];
+  let offset = 0;
+  let noMoreBel = false;
+  for (;;) {
+    const start = text.indexOf("\u001b", offset);
+    if (start === -1) break;
+    parts.push(text.slice(offset, start));
+    ANSI_CSI.lastIndex = start;
+    const csi = ANSI_CSI.exec(text);
+    if (csi !== null) {
+      offset = ANSI_CSI.lastIndex;
+    } else if (text[start + 1] === "]" && !noMoreBel) {
+      const end = text.indexOf("\u0007", start + 2);
+      if (end !== -1) {
+        offset = end + 1;
+      } else {
+        noMoreBel = true;
+        parts.push(text[start] ?? "");
+        offset = start + 1;
+      }
+    } else {
+      parts.push(text[start] ?? "");
+      offset = start + 1;
+    }
+  }
+  parts.push(text.slice(offset));
+  return parts.join("");
+}
 
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 export function cleanLogLine(raw: string): string {
-  return clip(raw.replace(ANSI, "").replace(CONTROL, "").trimEnd(), MAX_LINE_CHARS);
+  return clip(stripAnsi(raw).replace(CONTROL, "").trimEnd(), MAX_LINE_CHARS);
 }
 
 const GROUP_START = "##[group]";

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -17,10 +17,11 @@ import {
 import { repairLedgerPath } from "../src/repair/ledger.ts";
 import { computePlanDigest } from "../src/repair/policy.ts";
 import { canonicalJson, sha256Hex } from "../src/repair/util.ts";
-import { runCli } from "./helpers.ts";
+import { runCli, runsDir as projectRunsDir } from "./helpers.ts";
 import { investigationOf, sampleFailure } from "./investigator-helpers.ts";
 import { planRepair, verifyPlan } from "../src/engine/stages.ts";
 import { notConfigured } from "../src/sonar/intel.ts";
+import { PathBoundaryError } from "../src/engine/safe-path.ts";
 
 const dirs: string[] = [];
 after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -111,6 +112,27 @@ function saveCheckpoint(dir: string, id = runId, selectedPlan = plan(), selected
 }
 
 describe("verified repair handoff", () => {
+  it("retains canonical UTF-16 key ordering for persisted data", () => {
+    assert.equal(canonicalJson({ "\u00e9": 4, a: 3, Z: 2, A: 1 }), '{"A":1,"Z":2,"a":3,"\u00e9":4}');
+  });
+
+  it("rejects lock paths redirected outside the handoff directory", () => {
+    const dir = tempDir();
+    const outside = tempDir();
+    const path = repairHandoffPath(dir);
+    mkdirSync(join(dir, "repair"), { recursive: true });
+    symlinkSync(outside, `${path}.lock`, "junction");
+    assert.throws(() => persistVerifiedRepairHandoff(path, create()), PathBoundaryError);
+    assert.throws(() => authorizeVerifiedRepairHandoff(path, "unused"), PathBoundaryError);
+
+    const otherDir = tempDir();
+    const otherPath = repairHandoffPath(otherDir);
+    const handoff = persistVerifiedRepairHandoff(otherPath, create());
+    saveCheckpoint(otherDir);
+    symlinkSync(outside, `${repairAuthorizationPath(otherPath)}.lock`, "junction");
+    assert.throws(() => authorizeVerifiedRepairHandoff(otherPath, handoff.planDigest), PathBoundaryError);
+  });
+
   it("fingerprints every field of the verified plan, not just its scope and root cause", () => {
     const digest = computePlanDigest({ failure, plan: plan() });
     assert.match(digest, /^[0-9a-f]{64}$/);
@@ -210,7 +232,9 @@ describe("verified repair handoff", () => {
   });
 
   it("exports and authorizes through the CLI without investigator or GitHub credentials", async () => {
-    const runsDir = tempDir();
+    mkdirSync(projectRunsDir, { recursive: true });
+    const runsDir = mkdtempSync(join(projectRunsDir, "test-handoff-"));
+    dirs.push(runsDir);
     const runDir = join(runsDir, runId);
     mkdirSync(runDir, { recursive: true });
     writeFileSync(

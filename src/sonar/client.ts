@@ -98,7 +98,7 @@ export class SonarClient {
     if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url.hostname))) {
       throw new SonarApiError("SONAR_NOT_CONFIGURED", "SONAR_HOST_URL must be https (http is allowed only for localhost)", { retryable: false });
     }
-    if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || url.pathname.replace(/\/+$/, "") !== "") {
+    if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || (url.pathname !== "" && !/^\/+$/.test(url.pathname))) {
       throw new SonarApiError("SONAR_NOT_CONFIGURED", "SONAR_HOST_URL must be a bare host such as https://sonarcloud.io, without credentials, a path, a query or a fragment", { retryable: false });
     }
     this.#options = options;

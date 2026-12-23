@@ -100,11 +100,11 @@ export function assessGatewayJournal(path: string | null | undefined, options: {
     strayTemp: inspection.strayTemp,
     closed,
     header: inspection.header,
-    inference: { started: starts.size, completedOk, otherOutcomes, unmatchedStarts, servedModels: [...servedModels].sort(), wrongServedModel, missingServedModel, deniedInference },
+    inference: { started: starts.size, completedOk, otherOutcomes, unmatchedStarts, servedModels: [...servedModels].sort((a, b) => a.localeCompare(b)), wrongServedModel, missingServedModel, deniedInference },
     modelsExchanges,
     violations,
     deniedCount,
-    deniedTargets: [...deniedTargets].sort().slice(0, 20),
+    deniedTargets: [...deniedTargets].sort((a, b) => a.localeCompare(b)).slice(0, 20),
     deniedTruncated
   };
 }

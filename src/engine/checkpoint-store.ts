@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { AgentWorkflowCheckpoint, AgentWorkflowStreamEvent } from "@future-agi/omega-core";
 import { CheckpointError } from "./errors.ts";
 import { writeFileAtomic } from "./fs-util.ts";
+import { pathWithin } from "./safe-path.ts";
 
 export type SavedCheckpoint = {
   runId: string;
@@ -13,7 +14,7 @@ export type SavedCheckpoint = {
 const PHASES = ["after_superstep", "waiting", "failed", "finished"];
 
 export function checkpointPath(runDir: string): string {
-  return join(runDir, "checkpoint.json");
+  return pathWithin(runDir, join(runDir, "checkpoint.json"));
 }
 
 /**

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, it } from "node:test";
+import { gitText } from "../src/repair/git.ts";
 import {
   analyzeWorkerProcesses,
   parsePosixProcessList,
@@ -42,6 +44,21 @@ async function withChild(markers: WorkerMarkers, body: (child: ChildProcess, inf
 const markers = (): WorkerMarkers => ({ sessionAlias: `rr-proc-${process.pid}-${Date.now()}`, storageDir: join(tmpdir(), "redline-proc-store"), cwd: join(tmpdir(), "redline-proc-wt") });
 
 describe("real process inspection", () => {
+  it("does not resolve Git or the process inspector through an untrusted PATH", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "redline-path-"));
+    const originalPath = process.env.PATH;
+    try {
+      for (const name of ["git", "git.exe", "ps", "powershell.exe"]) writeFileSync(join(dir, name), "not an executable");
+      process.env.PATH = dir;
+      assert.match(gitText(process.cwd(), ["--version"]), /^git version /);
+      assert.ok((await new SystemProcessInspector().list()).some((info) => info.pid === process.pid));
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("lists this very process with a sane creation time and a readable command line", async () => {
     const all = await new SystemProcessInspector().list();
     const me = all.find((info) => info.pid === process.pid);
@@ -119,5 +136,10 @@ describe("process table parsing", () => {
   it("parses ps output, deriving creation time from elapsed seconds", () => {
     const rows = parsePosixProcessList("  100     1    60 tirion /usr/bin/tirion -C /w --session-id rr\n  garbage\n", 1_000_000);
     assert.deepEqual(rows, [{ pid: 100, ppid: 1, createdMs: 940_000, name: "tirion", commandLine: "/usr/bin/tirion -C /w --session-id rr" }]);
+    assert.deepEqual(parsePosixProcessList("  2  1  3 /usr/bin/node    node -e x\n  3  1  0 node    ", 10_000), [
+      { pid: 2, ppid: 1, createdMs: 7_000, name: "node", commandLine: "node -e x" },
+      { pid: 3, ppid: 1, createdMs: 10_000, name: "node", commandLine: null }
+    ]);
+    assert.deepEqual(parsePosixProcessList(`  4  1  0 node ${" ".repeat(20_000)}bad\u2028x`, 10_000), []);
   });
 });

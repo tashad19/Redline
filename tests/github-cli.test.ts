@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { readLog } from "../src/engine/log.ts";
+import { checkpointPath } from "../src/engine/checkpoint-store.ts";
+import { writeFileAtomic } from "../src/engine/fs-util.ts";
+import { PathBoundaryError } from "../src/engine/safe-path.ts";
 import { ledgerPath, stateDirectory, type LedgerEntry } from "../src/github/ledger.ts";
-import { readVerifiedRepairHandoff } from "../src/repair/handoff.ts";
+import { latestAttemptPointer } from "../src/repair/direct-run.ts";
+import { readVerifiedRepairHandoff, repairHandoffPath } from "../src/repair/handoff.ts";
+import { latestProposalPath, readDecision } from "../src/repair/review.ts";
 import { BASE, REPO, SIGNED_SECRET, TEST_TOKEN, listingEntry, repositoryRoutes, startFakeGitHub, type FakeGitHub, type FakeRoutes } from "./fake-github.ts";
-import { runCli, startCli } from "./helpers.ts";
+import { projectRoot, runCli, runsDir, startCli } from "./helpers.ts";
 import { sampleScript } from "./investigator-helpers.ts";
 
 // These run the real command-line program in child processes against a loopback fake of the GitHub API: no network, no token,
@@ -27,7 +32,8 @@ async function fakeWith(routes: FakeRoutes): Promise<FakeGitHub> {
   return server;
 }
 const tempDir = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), "redline-cli-"));
+  mkdirSync(runsDir, { recursive: true });
+  const dir = mkdtempSync(join(runsDir, "test-cli-"));
   dirs.push(dir);
   return dir;
 };
@@ -133,6 +139,82 @@ describe("github mode: one poll", { concurrency: 4 }, () => {
 });
 
 describe("github mode: usage and configuration errors", { concurrency: 4 }, () => {
+  it("rejects run directories outside the project, including symlink escapes", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "redline-outside-"));
+    dirs.push(outside);
+    const inside = tempDir();
+    const link = join(inside, "outside");
+    symlinkSync(outside, link, "junction");
+
+    for (const dir of [outside, `${resolve(projectRoot)}-outside`, join(projectRoot, "..", "outside"), join(link, "new")]) {
+      const result = await runCli(["--export-repair-handoff", "--run-id", "test", "--runs-dir", dir]);
+      assert.equal(result.code, 2, result.stderr);
+      assert.match(result.stderr, /must remain within the allowed directory/, dir);
+    }
+
+    symlinkSync(outside, join(inside, "escaped-run"), "junction");
+    const result = await runCli(["--export-repair-handoff", "--run-id", "escaped-run", "--runs-dir", inside]);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /must remain within the allowed directory/);
+
+    const allowed = await runCli(["--export-repair-handoff", "--run-id", "test", "--runs-dir", join(inside, "new")]);
+    assert.match(allowed.stderr, /has no workflow checkpoint/);
+  });
+
+  it("rejects links that redirect checkpoint and repair pointer paths", (t) => {
+    const outside = mkdtempSync(join(tmpdir(), "redline-outside-"));
+    dirs.push(outside);
+    const inside = tempDir();
+    symlinkSync(outside, join(inside, "repair"), "junction");
+    assert.throws(() => latestAttemptPointer(inside), PathBoundaryError);
+    assert.throws(() => repairHandoffPath(inside), PathBoundaryError);
+    symlinkSync(outside, join(inside, "directory-link.json.tmp"), "junction");
+    assert.throws(() => writeFileAtomic(join(inside, "directory-link.json"), "{}"), PathBoundaryError);
+    symlinkSync(outside, join(inside, "decision.json"), "junction");
+    assert.throws(() => readDecision(inside), PathBoundaryError);
+
+    const target = join(outside, "checkpoint.json");
+    writeFileSync(target, "{}");
+    try {
+      symlinkSync(target, join(inside, "checkpoint.json"), "file");
+    } catch (error) {
+      if (process.platform !== "win32" || !(error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES"))) throw error;
+      t.diagnostic("File symlinks unavailable; checkpoint and temporary-file link checks skipped");
+      return;
+    }
+    assert.throws(() => checkpointPath(inside), PathBoundaryError);
+    symlinkSync(target, join(inside, "record.json.tmp"), "file");
+    assert.throws(() => writeFileAtomic(join(inside, "record.json"), "{}"), PathBoundaryError);
+    assert.equal(readFileSync(target, "utf8"), "{}");
+  });
+
+  it("rejects a repair proposal pointer outside the run", () => {
+    const inside = tempDir();
+    const repairDir = join(inside, "repair");
+    mkdirSync(repairDir);
+    writeFileSync(join(repairDir, "latest-attempt.json"), JSON.stringify({ proposal: join(tmpdir(), "outside-proposal.json") }));
+    assert.throws(() => latestProposalPath(inside), PathBoundaryError);
+  });
+
+  it("does not echo invalid command-line inputs in errors", async () => {
+    const secret = "sensitive-test-value";
+    for (const [args, message] of [
+      [[`--${secret}`], /unknown option/],
+      [[secret], /unexpected positional argument/],
+      [["--model", secret], /invalid model/],
+      [["--run-id", `${secret}/invalid`, "--model-script", sampleScript], /run id must be/],
+      [["--run-repair", "--run-id", `${secret}/invalid`], /run id must be/],
+      [["--export-repair-handoff", "--run-id", `${secret}/invalid`], /run id must be/],
+      [["--authorize-repair", "digest", "--run-id", `${secret}/invalid`], /run id must be/]
+    ] as const) {
+      const result = await runCli([...args]);
+      assert.notEqual(result.code, 0);
+      assert.match(result.stderr, message);
+      assert.ok(!result.stderr.includes(secret));
+      assert.ok(!result.stdout.includes(secret));
+    }
+  });
+
   it("explains missing or malformed GitHub settings (exit 2) and conflicting options, without contacting GitHub", { timeout: 120_000 }, async () => {
     const fake = await fakeWith({});
     const dir = tempDir();
@@ -175,6 +257,15 @@ describe("github mode: usage and configuration errors", { concurrency: 4 }, () =
     assert.match(result.stdout, /status:\s+succeeded/);
     assert.match(readFileSync(join(dir, "fixture-mode", "morning-report.md"), "utf8"), /sample-fixture \(fictional; not fetched from GitHub\)/);
     assert.ok(!existsSync(join(dir, "_state")), "fixture mode creates no GitHub state");
+  });
+
+  it("generates a timestamped default run id", { timeout: 120_000 }, async () => {
+    const dir = tempDir();
+    const result = await runCli(["--runs-dir", dir, "--model-script", sampleScript]);
+    assert.equal(result.code, 0, result.stderr);
+    const match = /run id:\s+(spike-\d{8}-\d{6})/.exec(result.stdout);
+    assert.ok(match?.[1]);
+    assert.ok(existsSync(join(dir, match[1], "morning-report.md")));
   });
 });
 

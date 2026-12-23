@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { writeFileAtomic } from "../engine/fs-util.ts";
 import { parseFailedCiRun, parseInvestigation, parseLocalization, parseRepairPlan, parseSonarIntelligence, parseVerification, REPOSITORY_PATTERN } from "../engine/guards.ts";
 import { loadCheckpoint } from "../engine/checkpoint-store.ts";
+import { pathWithin } from "../engine/safe-path.ts";
 import { verifyPlan } from "../engine/stages.ts";
 import type { FailedCiRun, Investigation, RepairPlan, VerificationResult } from "../engine/types.ts";
 import { acquireLock } from "../github/lock.ts";
@@ -11,7 +12,7 @@ import { authorizeRepair, computePlanDigest, repairEligibilityProblems, Authoriz
 import type { Localization } from "../localize/types.ts";
 import type { SonarIntelligence } from "../sonar/types.ts";
 import { pathKey } from "./paths.ts";
-import { canonicalJson, isRecord, sha256Hex } from "./util.ts";
+import { canonicalJson, compareCodeUnits, isRecord, sha256Hex } from "./util.ts";
 
 const HANDOFF_FORMAT = "redline-verified-repair-handoff";
 const AUTHORIZATION_FORMAT = "redline-repair-authorization";
@@ -56,11 +57,11 @@ export class RepairHandoffError extends Error {
 }
 
 export function repairHandoffPath(runDir: string): string {
-  return join(runDir, "repair", "handoff.json");
+  return pathWithin(runDir, join(runDir, "repair", "handoff.json"));
 }
 
 export function repairAuthorizationPath(handoffPath: string): string {
-  return join(dirname(handoffPath), "authorization.json");
+  return pathWithin(dirname(handoffPath), join(dirname(handoffPath), "authorization.json"));
 }
 
 function contentDigest<T extends object>(body: T): string {
@@ -155,7 +156,7 @@ export function readVerifiedRepairHandoff(path: string): VerifiedRepairHandoff {
     throw new RepairHandoffError(`handoff ${path} has an unsupported format`);
   }
   const handoffKeys = ["contentDigest", "createdAt", "eligibilityProblems", "failure", "format", "plan", "planDigest", "planDigestVersion", "runId", "verification", "verificationContextDigest", "version"];
-  if (canonicalJson(Object.keys(parsed).sort()) !== canonicalJson(handoffKeys)) throw new RepairHandoffError("handoff contains unexpected fields");
+  if (canonicalJson(Object.keys(parsed).sort(compareCodeUnits)) !== canonicalJson(handoffKeys)) throw new RepairHandoffError("handoff contains unexpected fields");
   if (typeof parsed.contentDigest !== "string" || !DIGEST.test(parsed.contentDigest)) throw new RepairHandoffError(`handoff ${path} has no valid content digest`);
   const { contentDigest: storedDigest, ...storedBody } = parsed;
   if (contentDigest(storedBody) !== storedDigest) throw new RepairHandoffError(`handoff ${path} content digest does not match`);
@@ -195,6 +196,7 @@ export function readVerifiedRepairHandoff(path: string): VerifiedRepairHandoff {
 
 export function persistVerifiedRepairHandoff(path: string, handoff: VerifiedRepairHandoff): VerifiedRepairHandoff {
   mkdirSync(dirname(path), { recursive: true });
+  pathWithin(dirname(path), `${path}.lock`);
   const release = acquireLock(`${path}.lock`);
   try {
     if (existsSync(`${path}.tmp`)) throw new RepairHandoffError(`handoff ${path} has an incomplete temporary write`);
@@ -231,7 +233,7 @@ function parseAuthorizationRecord(path: string): RepairAuthorizationRecord {
   }
   if (!isRecord(parsed) || parsed.format !== AUTHORIZATION_FORMAT || parsed.version !== 1) throw new RepairHandoffError(`authorization ${path} has an unsupported format`);
   const authorizationKeys = ["authorization", "contentDigest", "createdAt", "format", "handoffDigest", "planDigest", "repairId", "runId", "version"];
-  if (canonicalJson(Object.keys(parsed).sort()) !== canonicalJson(authorizationKeys)) throw new RepairHandoffError("authorization contains unexpected fields");
+  if (canonicalJson(Object.keys(parsed).sort(compareCodeUnits)) !== canonicalJson(authorizationKeys)) throw new RepairHandoffError("authorization contains unexpected fields");
   if (typeof parsed.contentDigest !== "string" || !DIGEST.test(parsed.contentDigest)) throw new RepairHandoffError(`authorization ${path} has no valid content digest`);
   const { contentDigest: storedDigest, ...body } = parsed;
   if (contentDigest(body) !== storedDigest) throw new RepairHandoffError(`authorization ${path} content digest does not match`);
@@ -243,7 +245,7 @@ function parseAuthorizationRecord(path: string): RepairAuthorizationRecord {
   }
   if (typeof parsed.createdAt !== "string" || Number.isNaN(Date.parse(parsed.createdAt)) || !isRecord(parsed.authorization)) throw new RepairHandoffError("authorization metadata is invalid");
   const authorization = parsed.authorization as unknown as RepairAuthorization;
-  const authorizationFields = Object.keys(authorization).sort();
+  const authorizationFields = Object.keys(authorization).sort(compareCodeUnits);
   if (
     canonicalJson(authorizationFields) !== canonicalJson(["authorizedAt", "planDigest", "suppliedDigest", "via"]) ||
     authorization.planDigest !== parsed.planDigest ||
@@ -268,6 +270,7 @@ export function authorizeVerifiedRepairHandoff(
   suppliedDigest: string | undefined,
   now: Date = new Date()
 ): { path: string; record: RepairAuthorizationRecord; alreadyAuthorized: boolean } {
+  pathWithin(dirname(handoffPath), `${handoffPath}.lock`);
   const releaseHandoff = acquireLock(`${handoffPath}.lock`);
   try {
     const handoff = readVerifiedRepairHandoff(handoffPath);
@@ -287,6 +290,7 @@ export function authorizeVerifiedRepairHandoff(
     if (handoff.eligibilityProblems.length > 0) throw new AuthorizationError(`repair handoff is not eligible: ${handoff.eligibilityProblems.join("; ")}`);
     const authorization = authorizeRepair(handoff.planDigest, suppliedDigest, now);
     const path = repairAuthorizationPath(handoffPath);
+    pathWithin(dirname(path), `${path}.lock`);
     const releaseAuthorization = acquireLock(`${path}.lock`);
     try {
       if (existsSync(path)) {

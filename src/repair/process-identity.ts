@@ -138,9 +138,9 @@ export function parseWindowsProcessList(json: string): ProcessInfo[] {
 export function parsePosixProcessList(text: string, nowMs: number): ProcessInfo[] {
   const rows: ProcessInfo[] = [];
   for (const line of text.split("\n")) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)(?:\s+(\S.*)?)?$/.exec(line);
     if (match === null) continue;
-    rows.push({ pid: Number(match[1]), ppid: Number(match[2]), createdMs: nowMs - Number(match[3]) * 1000, name: (match[4] as string).split("/").pop() as string, commandLine: (match[5] as string) || null });
+    rows.push({ pid: Number(match[1]), ppid: Number(match[2]), createdMs: nowMs - Number(match[3]) * 1000, name: (match[4] as string).split("/").pop() as string, commandLine: match[5] || null });
   }
   return rows;
 }
@@ -149,11 +149,11 @@ export function parsePosixProcessList(text: string, nowMs: number): ProcessInfo[
 export class SystemProcessInspector implements ProcessInspector {
   async list(): Promise<ProcessInfo[]> {
     if (process.platform === "win32") {
-      const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", POWERSHELL_LIST], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 60_000 });
+      const result = spawnSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", POWERSHELL_LIST], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 60_000 });
       if (result.error || result.status !== 0) throw new ProcessInspectionError(`cannot list processes: ${result.error?.message ?? result.stderr.trim().slice(0, 200)}`);
       return parseWindowsProcessList(result.stdout);
     }
-    const result = spawnSync("ps", ["-axww", "-o", "pid=,ppid=,etimes=,comm=,args="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 30_000 });
+    const result = spawnSync("/bin/ps", ["-axww", "-o", "pid=,ppid=,etimes=,comm=,args="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 30_000 });
     if (result.error || result.status !== 0) throw new ProcessInspectionError(`cannot list processes: ${result.error?.message ?? result.stderr.trim().slice(0, 200)}`);
     return parsePosixProcessList(result.stdout, Date.now());
   }

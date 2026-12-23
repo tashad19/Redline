@@ -1,7 +1,7 @@
 import { isProtectedPath } from "../engine/stages.ts";
 import type { RepairPlan, VerificationResult } from "../engine/types.ts";
 import { normalizeRepoPath, pathKey, PathPolicyError } from "./paths.ts";
-import { canonicalJson, sha256Hex } from "./util.ts";
+import { canonicalJson, compareCodeUnits, sha256Hex } from "./util.ts";
 
 export type ScopeLimits = { maxChangedFiles: number; maxChangedLines: number };
 export type PlanDigestContext = {
@@ -77,7 +77,7 @@ export function authorizeScope(editable: readonly string[], limits: Partial<Scop
   if (!Number.isSafeInteger(merged.maxChangedFiles) || merged.maxChangedFiles < 1) problems.push("maxChangedFiles must be a positive integer");
   if (!Number.isSafeInteger(merged.maxChangedLines) || merged.maxChangedLines < 1) problems.push("maxChangedLines must be a positive integer");
   if (problems.length > 0) throw new ScopeError(problems);
-  return { editable: [...seen.values()].sort(), limits: { ...merged, maxChangedFiles: Math.min(merged.maxChangedFiles, seen.size) } };
+  return { editable: [...seen.values()].sort(compareCodeUnits), limits: { ...merged, maxChangedFiles: Math.min(merged.maxChangedFiles, seen.size) } };
 }
 
 /** Why a verified plan may still not be handed to a worker. Empty means eligible. */

@@ -24,7 +24,8 @@ export const isRelativeSpecifier = (specifier: string): boolean => specifier ===
 export function resolveSpecifier(fromFile: string, specifier: string, index: FileIndex): Resolution {
   if (!isRelativeSpecifier(specifier)) return { kind: "not_relative" };
   const clean = specifier.split(/[?#]/)[0] as string;
-  const joined = posix.normalize(posix.join(posix.dirname(fromFile), clean)).replace(/\/+$/, "");
+  const normalized = posix.normalize(posix.join(posix.dirname(fromFile), clean));
+  const joined = normalized.endsWith("/") ? normalized.slice(0, -1) : normalized;
   if (joined === ".." || joined.startsWith("../") || joined.startsWith("/")) return { kind: "unresolved", reason: "outside_repository" };
   const root = joined === "." || joined === "";
   if (!root && safeRepoPath(joined) === null) return { kind: "unresolved", reason: "unsafe_path" };

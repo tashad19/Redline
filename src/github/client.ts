@@ -100,8 +100,21 @@ function retryAfterMs(value: string | null, now: number): number | null {
 export function parseNextLink(header: string | null): string | null {
   if (header === null) return null;
   for (const part of header.split(",")) {
-    const match = /<([^>]+)>\s*;\s*rel="?next"?/i.exec(part);
-    if (match?.[1] !== undefined) return match[1];
+    let start = part.indexOf("<");
+    while (start !== -1) {
+      const end = part.indexOf(">", start + 1);
+      if (end === -1) break;
+      if (end > start + 1) {
+        let cursor = end + 1;
+        while (cursor < part.length && /\s/.test(part[cursor] ?? "")) cursor += 1;
+        if (part[cursor] === ";") {
+          cursor += 1;
+          while (cursor < part.length && /\s/.test(part[cursor] ?? "")) cursor += 1;
+          if (/^rel="?next"?/i.test(part.slice(cursor, cursor + 10))) return part.slice(start + 1, end);
+        }
+      }
+      start = part.indexOf("<", end + 1);
+    }
   }
   return null;
 }
@@ -139,7 +152,10 @@ export class GitHubClient {
     this.#options = options;
     this.#token = token;
     this.#origin = url.origin;
-    this.apiUrl = url.toString().replace(/\/+$/, "");
+    const serializedUrl = url.toString();
+    let end = serializedUrl.length;
+    while (serializedUrl[end - 1] === "/") end -= 1;
+    this.apiUrl = serializedUrl.slice(0, end);
     this.#fetch = options.fetch ?? fetch;
     this.#sleep = options.sleep ?? defaultSleep;
     this.#now = options.now ?? Date.now;

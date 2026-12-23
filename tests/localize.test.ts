@@ -108,6 +108,10 @@ describe("failing test files named by a job log", () => {
   it("strips terminal colour codes before matching", () => {
     assert.deepEqual(findFailingTests(["\u001b[31m FAIL \u001b[39m tests/eta.test.ts"]).tests.map((test) => test.path), ["tests/eta.test.ts"]);
   });
+
+  it("strips trailing location punctuation from test paths", () => {
+    assert.deepEqual(findFailingTests(["FAIL tests/cart.test.js:.,", "FAIL tests/other.test.ts:12:3"]).tests.map((test) => test.path), ["tests/cart.test.js", "tests/other.test.ts"]);
+  });
 });
 
 describe("import scanning", () => {
@@ -184,6 +188,11 @@ describe("import scanning", () => {
     for (const source of hostile) assert.doesNotThrow(() => scanImports(source));
     assert.deepEqual(scanImports("x".repeat(1_000_000)), []);
   });
+
+  it("skips nested templates and quoted braces before scanning later imports", () => {
+    const source = 'const t = `outer ${ { text: "}", nested: `inner ${ "}" }` } }`;\nimport real from "./real";';
+    assert.deepEqual(scanImports(source), [{ specifier: "./real", form: "import", line: 2 }]);
+  });
 });
 
 describe("resolving relative imports against the files at the commit", () => {
@@ -197,6 +206,7 @@ describe("resolving relative imports against the files at the commit", () => {
     assert.deepEqual(resolveSpecifier("tests/eta.test.ts", "../src/shipments/eta", index), { kind: "resolved", matches: ["src/shipments/eta.ts"] });
     assert.deepEqual(resolveSpecifier("src/shipments/eta.ts", "../data/holidays.json", index), { kind: "resolved", matches: ["src/data/holidays.json"] });
     assert.deepEqual(resolveSpecifier("tests/eta.test.ts", "../src/api", index), { kind: "resolved", matches: ["src/api/index.ts"] });
+    assert.deepEqual(resolveSpecifier("tests/eta.test.ts", "../src/api////", index), { kind: "resolved", matches: ["src/api/index.ts"] });
     assert.deepEqual(resolveSpecifier("src/shipments/eta.ts", "../types.js?raw", index), { kind: "resolved", matches: ["src/types.ts"] });
   });
 
@@ -320,6 +330,12 @@ describe("localizing a failing test to the changed source files", () => {
       { path: "src/other/util.ts", role: "unrelated" },
       { path: "src/shipments/eta.ts", role: "unrelated" }
     ]);
+  });
+
+  it("orders unrelated files alphabetically", async () => {
+    const changed = ["src/Z.ts", "src/a.ts"];
+    const result = await localizeFailure(etaFailure(changed), memoryRepository(files({ "tests/eta.test.ts": 'import "../src/types.js";\n' })));
+    assert.deepEqual(result.otherChangedFiles.map((item) => item.path), [...changed].sort((a, b) => a.localeCompare(b)));
   });
 
   it("does not relate a source file that only a passing test imports", async () => {

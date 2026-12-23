@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { writeFileAtomic } from "../engine/fs-util.ts";
 import { loadCheckpoint } from "../engine/checkpoint-store.ts";
+import { pathWithin } from "../engine/safe-path.ts";
 import type { Evidence, FailedCiRun, Investigation, RepairPlan, RiskLevel } from "../engine/types.ts";
 import type { Localization } from "../localize/types.ts";
 import { describeLocalization } from "../localize/report.ts";
@@ -165,11 +166,11 @@ const sha256File = (text: string): string => createHash("sha256").update(text).d
 const RISK_ORDER: Record<RiskLevel, number> = { low: 0, medium: 1, high: 2, unknown: 3 };
 
 export function repairAttemptsDir(runDir: string): string {
-  return join(runDir, "repair", "attempts");
+  return pathWithin(runDir, join(runDir, "repair", "attempts"));
 }
 
 export function latestAttemptPointer(runDir: string): string {
-  return join(runDir, "repair", "latest-attempt.json");
+  return pathWithin(runDir, join(runDir, "repair", "latest-attempt.json"));
 }
 
 export function fingerprintRepository(repo: string): RepoFingerprint {
@@ -323,12 +324,15 @@ export async function runDirectRepair(options: DirectRepairOptions): Promise<Dir
   const repairId = authorization.repairId;
   const stamp = now().toISOString().replace(/[-:.]/g, "").replace("T", "-").slice(0, 15);
   const attemptName = `${stamp}-${randomBytes(3).toString("hex")}`;
-  const attemptDir = join(repairAttemptsDir(options.runDir), attemptName);
+  const attemptsDir = repairAttemptsDir(options.runDir);
+  mkdirSync(attemptsDir, { recursive: true });
+  const attemptDir = pathWithin(attemptsDir, join(attemptsDir, attemptName));
+  mkdirSync(attemptDir);
   const worktree = join(attemptDir, "worktree");
   const workerDir = join(attemptDir, "worker");
   const logDir = join(attemptDir, "logs");
-  mkdirSync(workerDir, { recursive: true });
-  mkdirSync(logDir, { recursive: true });
+  mkdirSync(workerDir);
+  mkdirSync(logDir);
 
   const steps: Step[] = [];
   const reasons: string[] = [];

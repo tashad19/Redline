@@ -36,7 +36,12 @@ export function ledgerKey(runId: number, attempt: number): string {
 /** `gh-<repo>-<runId>-a<attempt>-<hash>`: the same workflow run attempt always maps to the same Redline run directory. */
 export function redlineRunIdFor(repository: string, runId: number, attempt: number): string {
   const [, repo = "repo"] = repository.split("/");
-  const slug = repo.replace(/[^A-Za-z0-9-]/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "repo";
+  const normalized = repo.replace(/[^A-Za-z0-9-]/g, "-");
+  let start = 0;
+  let end = normalized.length;
+  while (normalized[start] === "-") start += 1;
+  while (end > start && normalized[end - 1] === "-") end -= 1;
+  const slug = normalized.slice(start, end).slice(0, 24) || "repo";
   const hash = createHash("sha256").update(repository.toLowerCase()).digest("hex").slice(0, 6);
   return `gh-${slug}-${runId}-a${attempt}-${hash}`;
 }

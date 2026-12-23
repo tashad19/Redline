@@ -31,6 +31,8 @@ Run `npm run dev` to watch and rebuild TypeScript during development.
 
 On Windows PowerShell, if `npm` is blocked by the execution policy, use `npm.cmd` instead.
 
+Repair operations use Git from `C:\Program Files\Git\cmd\git.exe` or `C:\Program Files (x86)\Git\cmd\git.exe` on Windows, and `/usr/bin/git` or `/bin/git` on POSIX. Process inspection uses Windows PowerShell at `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe` or POSIX `/bin/ps`. Nonstandard installations are not searched on `PATH`; ensure these standard locations are administrator-managed and not writable by untrusted users.
+
 ## Engine spike
 
 A single workflow, `redline-engine-spike`, runs seven stages. Each is an Omega tool step with one responsibility, and Omega takes a checkpoint after every stage.
@@ -154,7 +156,7 @@ npm run spike -- --run-id demo2 --model-script fixtures/model-scripts/investigat
 
 Valid stages for `--crash-during`, `--crash-after` and `--hang-during`: `load_failure`, `investigate_failure`, `localize_failure`, `gather_sonar_intelligence`, `plan_repair`, `verify_plan`, `write_morning_report`. To replay a run from scratch, use a new `--run-id` or delete `runs/<run-id>`.
 
-Other options: `--runs-dir <dir>`, `--fixture <file>`, `--help`. Exit codes: `0` success, `2` usage or configuration error (for example no model configured), `3` workflow failed (re-run the same command to resume from the failed stage), `4` unexpected or state error (for example a corrupt checkpoint, which Redline refuses to guess around).
+Other options: `--runs-dir <dir>`, `--fixture <file>`, `--help`. The runs directory must resolve inside the project directory, including through symbolic links; relative paths are resolved from the current directory. Exit codes: `0` success, `2` usage or configuration error (for example no model configured), `3` workflow failed (re-run the same command to resume from the failed stage), `4` unexpected or state error (for example a corrupt checkpoint, which Redline refuses to guess around).
 
 ### How the Failure Investigator works
 

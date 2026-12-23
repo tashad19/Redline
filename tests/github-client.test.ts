@@ -56,7 +56,7 @@ describe("GitHub client: requests", () => {
       assert.throws(() => new GitHubClient({ token: TEST_TOKEN, apiUrl }), (error: unknown) => error instanceof GitHubApiError && error.code === "GITHUB_NOT_CONFIGURED", apiUrl);
     }
     new GitHubClient({ token: TEST_TOKEN, apiUrl: "http://127.0.0.1:9999" }); // loopback http is the one allowed exception
-    new GitHubClient({ token: TEST_TOKEN, apiUrl: "https://ghe.example.com/api/v3/" });
+    assert.equal(new GitHubClient({ token: TEST_TOKEN, apiUrl: "https://ghe.example.com/api/v3///" }).apiUrl, "https://ghe.example.com/api/v3");
   });
 
   it("reports a body that is not JSON as a bad response", async () => {
@@ -100,6 +100,9 @@ describe("GitHub client: pagination", () => {
     assert.equal(parseNextLink('<https://a/x?page=1>; rel="prev", <https://a/x?page=3>; rel="next", <https://a/x?page=9>; rel="last"'), "https://a/x?page=3");
     assert.equal(parseNextLink('<https://a/x?page=1>; rel="prev"'), null);
     assert.equal(parseNextLink(null), null);
+    assert.equal(parseNextLink('prefix <https://a/next> \t; \trel=next'), "https://a/next");
+    assert.equal(parseNextLink('<>; rel=next, <https://a/next>; rel="NEXT"'), "https://a/next");
+    assert.equal(parseNextLink(`<${"<".repeat(20_000)}`), null);
   });
 });
 

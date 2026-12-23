@@ -115,6 +115,8 @@ describe("Redline-owned Tirion settings", () => {
     assert.ok(problems.some((p) => /unsupported value/.test(p)), problems.join("; "));
     assert.throws(() => parseSettingsSubset("[a]\nk = 1\nk = 2\n"), SettingsError);
     assert.throws(() => parseSettingsSubset("a.b = 1\n"), SettingsError);
+    assert.deepEqual(parseSettingsSubset('name   =   "value"\nflag = true'), { name: "value", flag: true });
+    assert.throws(() => parseSettingsSubset(`name = ${" ".repeat(20_000)}"a\u2028b"`), SettingsError);
   });
 
   it("refuses a provider credential that looks like a GitHub or Sonar credential", () => {

@@ -1,4 +1,4 @@
-import { sha256Hex, canonicalJson } from "./util.ts";
+import { sha256Hex, canonicalJson, compareCodeUnits } from "./util.ts";
 import { assertAbsolute, assertOutside } from "./paths.ts";
 import { WORKER_MODEL, WORKER_PROVIDER } from "./settings.ts";
 import type { WorkerResult } from "./run-evidence.ts";
@@ -119,7 +119,7 @@ export function buildWorkerLaunch(input: LaunchInput): LaunchSpec {
   };
   const problemsAfter = verifyLaunchSpec(spec);
   if (problemsAfter.length > 0) throw new LaunchError(problemsAfter);
-  return { ...spec, digest: sha256Hex(canonicalJson({ command: spec.command, args: spec.args, envKeys: Object.keys(env).sort(), stdinSha256: sha256Hex(spec.stdin) })) };
+  return { ...spec, digest: sha256Hex(canonicalJson({ command: spec.command, args: spec.args, envKeys: Object.keys(env).sort(compareCodeUnits), stdinSha256: sha256Hex(spec.stdin) })) };
 }
 
 const FORBIDDEN_FLAGS = ["--resume", "--resume-existing", "--continue", "--allow-network", "--ephemeral", "--access-profile", "--config-set", "--instructions-file", "--mcp-config", "--chat", "--in-process"];

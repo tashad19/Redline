@@ -78,6 +78,8 @@ describe("SonarQube client: read-only access", () => {
     await assert.rejects(() => fastClient(server).getJson("/admin/danger"), TypeError);
     assert.throws(() => new SonarClient({ token: SONAR_TEST_TOKEN, host: "http://sonar.example.com" }), /https/);
     assert.throws(() => new SonarClient({ token: SONAR_TEST_TOKEN, host: "https://sonarcloud.io/api" }), /bare host/);
+    assert.equal(new SonarClient({ token: SONAR_TEST_TOKEN, host: "https://sonarcloud.io////" }).host, "https://sonarcloud.io");
+    assert.throws(() => new SonarClient({ token: SONAR_TEST_TOKEN, host: `https://sonarcloud.io/${"/".repeat(20_000)}api` }), /bare host/);
     assert.throws(() => new SonarClient({ token: "bad token" }), /token/);
   });
 

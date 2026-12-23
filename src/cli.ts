@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { CheckpointError, ConfigurationError, describeError } from "./engine/errors.ts";
 import { describeInvestigatorProgress } from "./engine/investigator/progress.ts";
 import { runDirectory } from "./engine/run-path.ts";
+import { PathBoundaryError, pathWithin } from "./engine/safe-path.ts";
 import { STAGES, type StageName } from "./engine/types.ts";
 import { loadCheckpoint } from "./engine/checkpoint-store.ts";
 import type { StageHooks } from "./engine/workflow.ts";
@@ -42,7 +43,7 @@ Model (the investigator needs one; there is no default):
 
 Run (sample fixture, the default):
   --run-id <id>                 Run identifier (default: a new timestamped id). Re-running an existing id resumes it.
-  --runs-dir <dir>              Where run state and logs live (default: <project>/runs).
+  --runs-dir <dir>              Where run state and logs live (within the project; default: <project>/runs).
   --fixture <file>              Failed-CI fixture to load (default: fixtures/sample-failed-ci.json).
 
 GitHub (read-only): investigate real failed workflow runs of GITHUB_REPOSITORY, using the model options above.
@@ -112,7 +113,8 @@ function hooksFrom(values: Record<string, string | boolean | undefined>): StageH
 }
 
 function defaultRunId(): string {
-  return `spike-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-")}`;
+  const timestamp = new Date().toISOString();
+  return `spike-${timestamp.slice(0, timestamp.indexOf(".")).replace(/[-:]/g, "").replace("T", "-")}`;
 }
 
 function printInvestigatorProgress(event: string, data?: Record<string, unknown>): void {
@@ -169,12 +171,29 @@ async function main(): Promise<number> {
       strict: true
     }));
   } catch (error) {
-    console.error(`${(error as Error).message}\n\n${USAGE}`);
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    const messages: Record<string, string> = {
+      ERR_PARSE_ARGS_UNKNOWN_OPTION: "unknown option",
+      ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL: "unexpected positional argument",
+      ERR_PARSE_ARGS_INVALID_OPTION_VALUE: "invalid or missing option value"
+    };
+    if (typeof code !== "string" || !Object.hasOwn(messages, code)) throw error;
+    console.error(`${messages[code]}\n\n${USAGE}`);
     return EXIT.usage;
   }
   if (values.help) {
     console.log(USAGE);
     return EXIT.ok;
+  }
+
+  const projectRoot = fileURLToPath(new URL("..", import.meta.url));
+  let runsDir: string;
+  try {
+    runsDir = pathWithin(projectRoot, values["runs-dir"] ?? join(projectRoot, "runs"));
+  } catch (error) {
+    if (!(error instanceof PathBoundaryError)) throw error;
+    console.error(`configuration error: ${error.message}`);
+    return EXIT.usage;
   }
 
   const repairing = values["run-repair"] === true || values["review-repair"] === true || values["decide-repair"] !== undefined;
@@ -187,8 +206,7 @@ async function main(): Promise<number> {
       for (const flag of ["github", "watch", "github-run", "fixture", "model", "model-script", "investigator-timeout-ms", "crash-during", "crash-after", "hang-during", "export-repair-handoff", "authorize-repair"] as const) {
         if (values[flag] !== undefined) throw new UsageError(`--${flag} cannot be used with a repair command`);
       }
-      const projectRoot = fileURLToPath(new URL("..", import.meta.url));
-      const runDir = runDirectory(values["runs-dir"] ?? join(projectRoot, "runs"), values["run-id"]);
+      const runDir = runDirectory(runsDir, values["run-id"]);
       return await runRepairCommand(values, runDir, projectRoot, EXIT);
     } catch (error) {
       if (error instanceof UsageError || error instanceof RepairUsageError) {
@@ -215,9 +233,8 @@ async function main(): Promise<number> {
         if (values[flag] !== undefined) throw new UsageError(`--${flag} cannot be used with a repair handoff command`);
       }
 
-      const projectRoot = fileURLToPath(new URL("..", import.meta.url));
       const runId = values["run-id"];
-      const runDir = runDirectory(values["runs-dir"] ?? join(projectRoot, "runs"), runId);
+      const runDir = runDirectory(runsDir, runId);
       const saved = loadCheckpoint(runDir, runId);
       if (saved === undefined) throw new RepairHandoffError(`run "${runId}" has no workflow checkpoint`);
       const handoffPath = repairHandoffPath(runDir);
@@ -267,7 +284,6 @@ async function main(): Promise<number> {
     throw error;
   }
 
-  const projectRoot = fileURLToPath(new URL("..", import.meta.url));
   const runId = values["run-id"] ?? defaultRunId();
   try {
     // Loaded lazily: the Omega runtime is large, and usage errors should not pay for it.
@@ -281,7 +297,7 @@ async function main(): Promise<number> {
       const { runGitHubMode } = await import("./github/cli.ts");
       return await runGitHubMode({
         values,
-        runsDir: values["runs-dir"] ?? join(projectRoot, "runs"),
+        runsDir,
         investigator,
         hooks,
         onInvestigatorProgress: printInvestigatorProgress
@@ -290,7 +306,7 @@ async function main(): Promise<number> {
     const { runOrResume } = await import("./engine/run.ts");
     const result = await runOrResume({
       runId,
-      runsDir: values["runs-dir"] ?? join(projectRoot, "runs"),
+      runsDir,
       fixturePath: values.fixture ?? join(projectRoot, "fixtures", "sample-failed-ci.json"),
       investigator,
       onInvestigatorProgress: printInvestigatorProgress,

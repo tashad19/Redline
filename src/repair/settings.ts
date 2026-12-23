@@ -166,10 +166,10 @@ export function parseSettingsSubset(text: string): TomlDoc {
       }
       continue;
     }
-    const assignment = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(line);
+    const assignment = /^([A-Za-z0-9_-]+)\s*=\s*(\S.*)?$/.exec(line);
     if (assignment === null) return fail(`unsupported syntax "${line.slice(0, 40)}"`);
     const key = assignment[1] as string;
-    let raw = (assignment[2] as string).trim();
+    let raw = (assignment[2] ?? "").trim();
     if (key in table) fail(`duplicate key "${key}"`);
     if (raw.startsWith("[")) {
       while (!raw.endsWith("]")) {

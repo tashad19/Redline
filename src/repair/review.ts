@@ -3,7 +3,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { dirname, join } from "node:path";
 import { writeFileAtomic } from "../engine/fs-util.ts";
-import { latestAttemptPointer, PROPOSAL_FORMAT, type RepairProposal } from "./direct-run.ts";
+import { pathWithin } from "../engine/safe-path.ts";
+import { latestAttemptPointer, PROPOSAL_FORMAT, repairAttemptsDir, type RepairProposal } from "./direct-run.ts";
 import { renderProposalHtml, renderProposalMarkdown, type RecordedDecision } from "./proposal-report.ts";
 import { sha256Hex, canonicalJson, isRecord } from "./util.ts";
 
@@ -14,7 +15,7 @@ export class ReviewError extends Error {
   }
 }
 
-export const decisionPath = (attemptDir: string): string => join(attemptDir, "decision.json");
+export const decisionPath = (attemptDir: string): string => pathWithin(attemptDir, join(attemptDir, "decision.json"));
 
 /** Reads a proposal and refuses anything that is not a Redline repair proposal. */
 export function readProposal(path: string): RepairProposal {
@@ -35,7 +36,7 @@ export function latestProposalPath(runDir: string): string {
   if (!existsSync(pointer)) throw new ReviewError(`run has no repair attempt yet (missing ${pointer})`);
   const parsed: unknown = JSON.parse(readFileSync(pointer, "utf8"));
   if (!isRecord(parsed) || typeof parsed.proposal !== "string") throw new ReviewError("the latest-attempt pointer is malformed");
-  return parsed.proposal;
+  return pathWithin(repairAttemptsDir(runDir), parsed.proposal);
 }
 
 export function readDecision(attemptDir: string): RecordedDecision {

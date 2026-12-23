@@ -30,7 +30,10 @@ export function findFailingTests(log: readonly string[]): { tests: FailingTest[]
     for (const token of text.split(TOKEN_SPLIT)) {
       const located = LOCATION_SUFFIX.test(token);
       if (!failure && !located) continue;
-      const path = repoPathFromLogToken(token.replace(LOCATION_SUFFIX, "").replace(/[:.,]+$/, ""));
+      const location = token.replace(LOCATION_SUFFIX, "");
+      let end = location.length;
+      while (end > 0 && ":.,".includes(location[end - 1] as string)) end -= 1;
+      const path = repoPathFromLogToken(location.slice(0, end));
       if (path === null || !isCodePath(path) || !isTestPath(path)) continue;
       const entry = byPath.get(path) ?? { path, evidence: [], read: "not_read" as const };
       byPath.set(path, entry);

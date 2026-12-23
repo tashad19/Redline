@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { assertAbsolute } from "./paths.ts";
 import { WORKER_MODEL, WORKER_PROVIDER } from "./settings.ts";
 import type { WorkerLayout } from "./sandbox.ts";
-import { canonicalJson, sha256Hex } from "./util.ts";
+import { canonicalJson, compareCodeUnits, sha256Hex } from "./util.ts";
 
 /**
  * The launch specification for a Tirion worker that runs INSIDE the Windows AppContainer, talking to the supervisor's gateway.
@@ -104,7 +104,7 @@ export function buildContainerWorkerLaunch(input: ContainerLaunchInput): Contain
   };
   const after = verifyContainerLaunchSpec(spec, input.layout);
   if (after.length > 0) throw new ContainerLaunchError(after);
-  return { ...spec, digest: sha256Hex(canonicalJson({ exe: spec.exe, args: spec.args, envKeys: Object.keys(spec.env).sort(), workOrderSha256: sha256Hex(input.workOrder) })) };
+  return { ...spec, digest: sha256Hex(canonicalJson({ exe: spec.exe, args: spec.args, envKeys: Object.keys(spec.env).sort(compareCodeUnits), workOrderSha256: sha256Hex(input.workOrder) })) };
 }
 
 const FORBIDDEN_FLAGS = ["--resume", "--resume-existing", "--continue", "--allow-network", "--ephemeral", "--access-profile", "--config-set", "--instructions-file", "--mcp-config", "--chat", "--hooks-config", "--output-schema"];

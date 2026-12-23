@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { BrokerJournal, type JournalRecord } from "./broker-journal.ts";
 import { MAX_PROPOSAL_CONTENT_BYTES, parseProposalFrame, ProposalError } from "./proposal.ts";
 import type { ApprovedScope } from "./policy.ts";
-import { canonicalJson, sha256Hex } from "./util.ts";
+import { canonicalJson, compareCodeUnits, sha256Hex } from "./util.ts";
 import { inspectFile, replaceFile, type NativeHelper, type ReplaceFault } from "./winnative.ts";
 
 /**
@@ -104,8 +104,8 @@ export class RepairBroker {
   }
 
   static #checkConfig(config: BrokerConfig): void {
-    const editable = [...config.scope.editable].sort();
-    const baselinePaths = config.baseline.map((file) => file.path).sort();
+    const editable = [...config.scope.editable].sort(compareCodeUnits);
+    const baselinePaths = config.baseline.map((file) => file.path).sort(compareCodeUnits);
     if (canonicalJson(editable) !== canonicalJson(baselinePaths)) throw new BrokerError("the trusted baseline must cover exactly the authorized files");
     if (!/^[0-9a-f]{64}$/.test(config.planDigest)) throw new BrokerError("the plan digest is invalid");
     for (const file of config.baseline) {

@@ -108,7 +108,7 @@ export class CopilotUpstream implements Upstream {
         signal
       });
       const text = (await readAll(response.body, 256 * 1024)).toString("utf8");
-      if (response.status !== 200) throw new UpstreamError(`the provider refused the token exchange (${response.status})`, response.status === 401 || response.status === 403 ? 502 : 502);
+      if (response.status !== 200) throw new UpstreamError(`the provider refused the token exchange (${response.status})`, 502);
       let parsed: unknown;
       try {
         parsed = JSON.parse(text);

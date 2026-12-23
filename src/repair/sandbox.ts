@@ -14,7 +14,7 @@ import {
   type ContainerRun,
   type NativeHelper
 } from "./winnative.ts";
-import { sha256Hex } from "./util.ts";
+import { compareCodeUnits, sha256Hex } from "./util.ts";
 
 /**
  * The worker's operating-system boundary: a Windows AppContainer (no capabilities, so no network and no access to anything an
@@ -128,7 +128,7 @@ export function createSourceSnapshot(helper: NativeHelper, layout: WorkerLayout,
   const files: SnapshotEntry[] = [];
   const excluded: { path: string; reason: string }[] = [];
   let total = 0;
-  for (const path of [...listed].sort()) {
+  for (const path of [...listed].sort(compareCodeUnits)) {
     try {
       normalizeRepoPath(path);
     } catch (error) {

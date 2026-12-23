@@ -148,7 +148,7 @@ export async function resolveInvestigatorSettings(options: ModelOptions = {}): P
     );
   }
   if (!MODEL_SPEC.test(spec)) {
-    throw new ConfigurationError(`invalid model "${spec}": expected <vendor>:<model>, for example openai:gpt-4o-mini`);
+    throw new ConfigurationError("invalid model: expected <vendor>:<model>, for example openai:gpt-4o-mini");
   }
   if (spec.slice(0, spec.indexOf(":")).toLowerCase() === "ollama") {
     const host = env[OLLAMA_HOST_ENV]?.trim();
@@ -166,7 +166,7 @@ export async function resolveInvestigatorSettings(options: ModelOptions = {}): P
       const explicitPort = /^(?:https?:\/\/)?(?:\[[^\]]*\]|[^/:]*):\d+/i.test(host);
       if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
       if (!explicitPort && url.protocol === "http:") url.port = "11434";
-      baseUrl = url.toString().replace(/\/+$/, "");
+      baseUrl = url.origin;
     }
     const apiKey = env.OLLAMA_API_KEY?.trim();
     const modelName = spec.slice(spec.indexOf(":") + 1);

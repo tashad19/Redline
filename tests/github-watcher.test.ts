@@ -129,6 +129,9 @@ describe("ledger", () => {
     assert.equal(id.slice(-6), redlineRunIdFor("acme/widgets", 123456789, 2).slice(-6), "repository names are case-insensitive");
     assert.notEqual(id, redlineRunIdFor(REPO, 123456789, 3));
     assert.notEqual(redlineRunIdFor("a/widgets", 1, 1), redlineRunIdFor("b/widgets", 1, 1));
+    assert.match(redlineRunIdFor("a/--Widget--", 1, 1), /^gh-Widget-1-a1-/);
+    assert.match(redlineRunIdFor("a/---", 1, 1), /^gh-repo-1-a1-/);
+    assert.match(redlineRunIdFor(`a/a${"-".repeat(20_000)}b`, 1, 1), /^gh-a/);
     const odd = redlineRunIdFor(`o/${"very.long_repo-name".repeat(10)}`, 99999999999, 12);
     assert.ok(odd.length <= 64);
     runDirectory(tempDir("id"), id);

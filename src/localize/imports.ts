@@ -31,11 +31,13 @@ function skipString(source: string, start: number): number {
 
 /** The index just after the closing backtick of a template literal, including nested `${ ... }` code. */
 function skipTemplate(source: string, start: number): number {
-  for (let i = start + 1; i < source.length; i += 1) {
+  let i = start + 1;
+  while (i < source.length) {
     const c = source[i];
-    if (c === "\\") i += 1;
+    if (c === "\\") i += 2;
     else if (c === "`") return i + 1;
-    else if (c === "$" && source[i + 1] === "{") i = skipBraces(source, i + 2) - 1;
+    else if (c === "$" && source[i + 1] === "{") i = skipBraces(source, i + 2);
+    else i += 1;
   }
   return source.length;
 }
@@ -43,12 +45,16 @@ function skipTemplate(source: string, start: number): number {
 /** The index just after the `}` that closes code starting at `start` (inside a `${`). */
 function skipBraces(source: string, start: number): number {
   let depth = 1;
-  for (let i = start; i < source.length; i += 1) {
+  let i = start;
+  while (i < source.length) {
     const c = source[i];
-    if (c === '"' || c === "'") i = skipString(source, i) - 1;
-    else if (c === "`") i = skipTemplate(source, i) - 1;
-    else if (c === "{") depth += 1;
-    else if (c === "}" && (depth -= 1) === 0) return i + 1;
+    if (c === '"' || c === "'") i = skipString(source, i);
+    else if (c === "`") i = skipTemplate(source, i);
+    else {
+      if (c === "{") depth += 1;
+      else if (c === "}" && (depth -= 1) === 0) return i + 1;
+      i += 1;
+    }
   }
   return source.length;
 }

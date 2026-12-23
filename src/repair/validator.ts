@@ -15,7 +15,7 @@ import {
   type SnapshotLimits,
   type TreeSnapshot
 } from "./snapshot.ts";
-import { canonicalJson, isRecord, sha256Hex } from "./util.ts";
+import { canonicalJson, compareCodeUnits, isRecord, sha256Hex } from "./util.ts";
 
 export type WorktreeBaseline = {
   schemaVersion: 1;
@@ -307,7 +307,7 @@ export function validateWorktree(options: {
   const stateDigest = sha256Hex(
     canonicalJson({ tree: treeDigest(current), git: metadata?.files ?? null, head: head ?? null, branch: branch ?? null, index: indexDigest ?? null })
   );
-  return finish(violations, incomplete, changedAuthorized.sort(), stateDigest, checkedAt, Object.keys(cur).length, current.totalBytes);
+  return finish(violations, incomplete, changedAuthorized.sort(compareCodeUnits), stateDigest, checkedAt, Object.keys(cur).length, current.totalBytes);
 }
 
 function finish(violations: Violation[], incomplete: string[], changedAuthorized: string[], stateDigest: string, checkedAt: string, entries: number, bytes: number): ValidationResult {

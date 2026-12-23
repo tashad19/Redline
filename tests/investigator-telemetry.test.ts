@@ -5,7 +5,7 @@ import { markTestFetch } from "@future-agi/omega-core/testing";
 import { ConfigurationError, StageError, failureCategoryOf, investigatorError, isRetryableInvestigatorFailure } from "../src/engine/errors.ts";
 import { classifyFailure } from "../src/engine/investigator/failure.ts";
 import { investigate } from "../src/engine/investigator/investigator.ts";
-import { MAX_LOG_CHARS, buildUntrustedDocument, findEvidenceProblems, presentLog } from "../src/engine/investigator/log-view.ts";
+import { MAX_LOG_CHARS, buildUntrustedDocument, cleanLogLine, findEvidenceProblems, presentLog } from "../src/engine/investigator/log-view.ts";
 import { DEFAULT_OLLAMA_FIRST_BYTE_TIMEOUT_MS, OLLAMA_FIRST_BYTE_ENV, resolveInvestigatorSettings } from "../src/engine/investigator/model.ts";
 import { describeInvestigatorProgress } from "../src/engine/investigator/progress.ts";
 import { sumTokens, tokenMetrics } from "../src/engine/investigator/telemetry.ts";
@@ -567,6 +567,13 @@ describe("prompt size", () => {
     "Cleaning up orphan processes"
   ];
   const at = (log: string[], text: string): number => log.findIndex((line) => line.includes(text)) + 1;
+
+  it("strips CSI and BEL-terminated OSC sequences without changing incomplete sequences", () => {
+    assert.equal(cleanLogLine("a\u001b[31mred\u001b[0m b\u001b]0;title\u0007c"), "ared bc");
+    assert.equal(cleanLogLine("a\u001b]unfinished\u001b[31mred"), "a]unfinishedred");
+    assert.equal(cleanLogLine("\u001b[31\u001b]title\u0007m"), "[31m");
+    assert.ok(cleanLogLine("\u001b]".repeat(20_000)).length <= 400);
+  });
 
   it("leaves out routine runner output, keeps every step header, and reports what it left out", () => {
     const log = runnerLog();

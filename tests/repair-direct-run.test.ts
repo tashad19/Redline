@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import type { FailedCiRun } from "../src/engine/types.ts";
+import { PathBoundaryError } from "../src/engine/safe-path.ts";
 import { planRepair, verifyPlan } from "../src/engine/stages.ts";
 import { notConfigured } from "../src/sonar/intel.ts";
 import { fingerprintRepository, functionsFromDiff, isToolArtifact, runDirectRepair, type CheckSpec, type DirectRepairOptions, type RepairProposal } from "../src/repair/direct-run.ts";
+import { runRepairCommand } from "../src/repair/cli.ts";
 import { authorizeVerifiedRepairHandoff, createVerifiedRepairHandoff, persistVerifiedRepairHandoff, repairHandoffPath } from "../src/repair/handoff.ts";
-import { readDecision, recordDecision, ReviewError, startReviewServer, writeProposalArtifacts } from "../src/repair/review.ts";
+import { latestProposalPath, readDecision, recordDecision, ReviewError, startReviewServer, writeProposalArtifacts } from "../src/repair/review.ts";
 import { renderProposalHtml } from "../src/repair/proposal-report.ts";
 import { investigationOf, sampleFailure } from "./investigator-helpers.ts";
 
@@ -160,12 +162,37 @@ describe("direct repair run", () => {
     assert.ok(!existsSync(join(result.attemptDir, "worktree", ".git", "refs", "remotes")) || !readFileSync(join(result.attemptDir, "worktree", ".git", "config"), "utf8").includes("[remote"));
 
     assert.ok(existsSync(result.proposalPath));
+    assert.equal(latestProposalPath(f.runDir), result.proposalPath);
     assert.ok(existsSync(join(result.attemptDir, "proposal.patch")));
     const files = writeProposalArtifacts(result.proposalPath);
     const html = readFileSync(files.html, "utf8");
     assert.match(html, /Human decision/);
     assert.match(html, /controls are inactive/);
     assert.match(readFileSync(files.markdown, "utf8"), /## Tests/);
+  });
+
+  it("reports repair startup without echoing the run identifier", async (t) => {
+    const f = fixture("cli-fixed", FIXED);
+    const consoleLog = t.mock.method(console, "log", () => {});
+    await runRepairCommand({
+      "run-repair": true,
+      "run-id": f.runId,
+      "repo-path": f.repo,
+      "tirion-path": process.execPath,
+      "tirion-user-settings": f.settings
+    }, f.runDir, scratch, { ok: 0, workflowFailed: 3 });
+    const startup = consoleLog.mock.calls.map((call) => String(call.arguments[0])).find((line) => line.startsWith("[repair] starting repair"));
+    assert.ok(startup);
+    assert.ok(!startup.includes(f.runId));
+    assert.match(startup, /verified plan/);
+  });
+
+  it("rejects a repair attempts directory redirected outside the run", async () => {
+    const f = fixture("attempts-link");
+    const outside = join(scratch, "outside-attempts");
+    mkdirSync(outside);
+    symlinkSync(outside, join(f.runDir, "repair", "attempts"), "junction");
+    await assert.rejects(() => runDirectRepair(options(f)), PathBoundaryError);
   });
 
   it("reports a worker that changed nothing, a scope violation and an unreproducible failure honestly", async () => {

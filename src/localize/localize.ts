@@ -199,7 +199,7 @@ export async function localizeFailure(failure: FailedCiRun, reader: RepositoryRe
   const candidatePaths = new Set(candidates.map((candidate) => candidate.path));
   const otherChangedFiles = [...changed]
     .filter((path) => !candidatePaths.has(path))
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .slice(0, MAX_OTHER_FILES)
     .map((path): { path: string; role: OtherRole } => ({ path, role: isTestPath(path) ? "test_file" : isCandidatePath(path) ? "unrelated" : "not_code" }));
 
