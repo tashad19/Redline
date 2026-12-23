@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { compareCodeUnits } from "../repair/util.ts";
 import type { DigestIncident, DigestMetric, DigestTimelineEvent, NightDigest } from "./types.ts";
 
 /** Per-element percentages are emitted as classes in the stylesheet, so no inline style attribute (and no 'unsafe-inline') is needed. */
@@ -600,7 +601,7 @@ export function renderNightDigest(digest: NightDigest): string {
   const strip = nightStrip(digest, rules);
   const outcomeBreakdown = outcomes(digest.outcomes, rules);
   // The policy allows only this exact stylesheet, identified by its hash.
-  const stylesheet = `${styles}${[...rules.values()].sort().join("\n")}\n`;
+  const stylesheet = `${styles}${[...rules.values()].sort(compareCodeUnits).join("\n")}\n`;
   const stylesheetHash = createHash("sha256").update(stylesheet, "utf8").digest("base64");
   return `<!doctype html>
 <html lang="en">
