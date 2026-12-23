@@ -18,3 +18,9 @@ runs/*
 !runs/.gitkeep
 # Compiled Windows helper (rebuilt from native/RedlineWin.cs on demand).
 native/bin/
+
+# Local staging experiments and temporary test data.
+/.tmp-gate1/
+/.tmp-test/
+/.tmp-test2/
+/.tmp-test3/
