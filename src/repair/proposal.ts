@@ -27,12 +27,13 @@ export class ProposalError extends Error {
   }
 }
 
+export const MAX_PROPOSAL_CONTENT_BYTES = MAX_CONTENT_BYTES;
+
 /**
- * Parses a bounded replacement against caller-supplied baseline metadata.
- * This is preflight only: neither the baseline nor the caller is authenticated,
- * no file is opened, and a successful result does not authorize or apply a write.
+ * Parses one bounded replacement frame without consulting any baseline. Every field is untrusted: the path is only checked for
+ * being a well-formed, unprotected source path, and the digest only for being well formed. Nothing here is an authorization.
  */
-export function preflightReplacement(frame: Uint8Array, baseline: ProposalBaseline): ReplacementProposal {
+export function parseProposalFrame(frame: Uint8Array): ReplacementProposal {
   if (!(frame instanceof Uint8Array) || frame.byteLength === 0 || frame.byteLength > MAX_FRAME_BYTES) {
     throw new ProposalError("proposal frame is empty or exceeds the size limit");
   }
@@ -57,26 +58,17 @@ export function preflightReplacement(frame: Uint8Array, baseline: ProposalBaseli
     contentBase64: parsed.contentBase64
   });
   if (text !== canonical) throw new ProposalError("proposal is not in the exact canonical frame format");
-
-  if (typeof baseline !== "object" || baseline === null || typeof baseline.path !== "string" ||
-      typeof baseline.sha256 !== "string" || !DIGEST.test(baseline.sha256)) {
-    throw new ProposalError("trusted baseline metadata is invalid");
-  }
   try {
-    normalizeRepoPath(baseline.path);
     normalizeRepoPath(parsed.path);
-    authorizeScope([baseline.path]);
+    authorizeScope([parsed.path]);
   } catch {
-    throw new ProposalError("proposal or baseline path is invalid or protected");
+    throw new ProposalError("proposal path is invalid or protected");
   }
-  if (isWorkerProtectedPath(baseline.path.toLowerCase()) ||
-      baseline.path.split("/").some((segment) => DEVICE_NAME.test(segment)) ||
-      !SOURCE_EXTENSION.test(baseline.path)) {
-    throw new ProposalError("baseline path is protected or is not an allowed source file");
+  if (isWorkerProtectedPath(parsed.path.toLowerCase()) ||
+      parsed.path.split("/").some((segment) => DEVICE_NAME.test(segment)) ||
+      !SOURCE_EXTENSION.test(parsed.path)) {
+    throw new ProposalError("proposal path is protected or is not an allowed source file");
   }
-  if (parsed.path !== baseline.path) throw new ProposalError("proposal path does not exactly match the baseline path");
-  if (parsed.baselineSha256 !== baseline.sha256) throw new ProposalError("proposal baseline does not match");
-
   const content = Buffer.from(parsed.contentBase64, "base64");
   if (content.length === 0 || content.length > MAX_CONTENT_BYTES || content.toString("base64") !== parsed.contentBase64) {
     throw new ProposalError("replacement content is empty, oversized, or not canonical base64");
@@ -88,4 +80,36 @@ export function preflightReplacement(frame: Uint8Array, baseline: ProposalBaseli
   }
   if (content.includes(0)) throw new ProposalError("replacement must not contain NUL bytes");
   return { version: 1, id: parsed.id, path: parsed.path, baselineSha256: parsed.baselineSha256, content };
+}
+
+/** Frames one replacement the way a worker (or the supervisor's harvest) would submit it. */
+export function encodeProposalFrame(input: { id: string; path: string; baselineSha256: string; content: Uint8Array }): Buffer {
+  return Buffer.from(JSON.stringify({
+    version: 1,
+    id: input.id,
+    path: input.path,
+    baselineSha256: input.baselineSha256,
+    contentBase64: Buffer.from(input.content).toString("base64")
+  }));
+}
+
+/**
+ * Parses a frame against caller-supplied baseline metadata. This is preflight only: neither the baseline nor the caller is
+ * authenticated, no file is opened, and a successful result does not authorize or apply a write.
+ */
+export function preflightReplacement(frame: Uint8Array, baseline: ProposalBaseline): ReplacementProposal {
+  if (typeof baseline !== "object" || baseline === null || typeof baseline.path !== "string" ||
+      typeof baseline.sha256 !== "string" || !DIGEST.test(baseline.sha256)) {
+    throw new ProposalError("trusted baseline metadata is invalid");
+  }
+  const proposal = parseProposalFrame(frame);
+  try {
+    normalizeRepoPath(baseline.path);
+    authorizeScope([baseline.path]);
+  } catch {
+    throw new ProposalError("proposal or baseline path is invalid or protected");
+  }
+  if (proposal.path !== baseline.path) throw new ProposalError("proposal path does not exactly match the baseline path");
+  if (proposal.baselineSha256 !== baseline.sha256) throw new ProposalError("proposal baseline does not match");
+  return proposal;
 }

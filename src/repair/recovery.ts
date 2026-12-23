@@ -1,4 +1,5 @@
 import { resultRejections } from "./launch.ts";
+import { assessBrokerJournal, brokerFindings, type BrokerEvidence } from "./broker-evidence.ts";
 import { inspectLedger, type Disposition, type LedgerInspection, type RecoveryAction, type RecoveryDecisionRecord, type RepairLedger } from "./ledger.ts";
 import { pathKey } from "./paths.ts";
 import { analyzeWorkerProcesses, type ProcessEvidence, type ProcessInspector } from "./process-identity.ts";
@@ -19,6 +20,8 @@ export type RecoveryEvidence = {
   exitStatus: number | null;
   audit: GuardAuditAssessment | null;
   worktree: { ok: true; validation: ValidationResult; stable: boolean } | { ok: false; error: string };
+  /** The broker journal, when the repair ran through the brokered path. Absent for ledger-only evidence. */
+  broker?: BrokerEvidence;
 };
 
 export type RecoveryDecision = {
@@ -70,6 +73,11 @@ export function decideRecovery(evidence: RecoveryEvidence, options: { deadlineGr
     }
     return decide("already_settled", entry.disposition?.value ?? null);
   }
+
+  // 1b. The broker journal, when there is one. It can only add reasons or stop the interpretation; it never makes anything acceptable.
+  const broker = brokerFindings(evidence.broker);
+  reasons.push(...broker.reasons);
+  if (broker.fatal) return escalate();
 
   // 2. Process identity. A live worker is never second-guessed by file evidence.
   if (!evidence.processes.ok) {
@@ -225,6 +233,8 @@ export type RecoveryDeps = {
   /** Pause between the two worktree inspections that prove the tree is not changing. */
   stabilityWindowMs?: number;
   limits?: SnapshotLimits;
+  /** The broker journal of a brokered repair, if one exists. Read-only: recovery never applies anything from it. */
+  brokerJournalPath?: string;
 };
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -284,7 +294,8 @@ export async function gatherRecoveryEvidence(deps: RecoveryDeps): Promise<Recove
     worktree = { ok: false, error: (error as Error).message };
   }
 
-  return { now: now.toISOString(), ledger, processes, session, result, jsonl, exitStatus: entry.worker.exit?.code ?? null, audit, worktree };
+  const broker = assessBrokerJournal(deps.brokerJournalPath);
+  return { now: now.toISOString(), ledger, processes, session, result, jsonl, exitStatus: entry.worker.exit?.code ?? null, audit, worktree, broker };
 }
 
 /** Records a decision without settling the repair. It terminates nothing and resumes nothing. */

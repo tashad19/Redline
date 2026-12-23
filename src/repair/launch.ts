@@ -19,7 +19,7 @@ export class LaunchError extends Error {
 export const WORKER_ENV_ALLOWLIST: readonly string[] =
   process.platform === "win32" ? ["PATH", "SystemRoot", "windir", "TEMP", "TMP", "ComSpec", "PATHEXT", "LOCALAPPDATA", "USERPROFILE"] : ["PATH", "HOME", "TMPDIR"];
 
-const CREDENTIAL_NAME = /(TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL|^GH_|^GITHUB|^SONAR|^OPENAI|^ANTHROPIC|^OLLAMA|^AWS_|^AZURE_|^GOOGLE_)/i;
+export const CREDENTIAL_NAME = /(TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL|^GH_|^GITHUB|^SONAR|^OPENAI|^ANTHROPIC|^OLLAMA|^AWS_|^AZURE_|^GOOGLE_)/i;
 
 /** The worker's environment: the allowlisted names from the parent, plus the settings and privacy variables Redline sets itself. */
 export function buildWorkerEnv(parentEnv: NodeJS.ProcessEnv, settingsPath: string): Record<string, string> {

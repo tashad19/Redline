@@ -16,3 +16,5 @@ secrets/
 # Run artifacts may contain logs or credentials.
 runs/*
 !runs/.gitkeep
+# Compiled Windows helper (rebuilt from native/RedlineWin.cs on demand).
+native/bin/

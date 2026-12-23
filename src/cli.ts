@@ -15,6 +15,9 @@ import {
   RepairHandoffError
 } from "./repair/handoff.ts";
 import { AuthorizationError } from "./repair/policy.ts";
+import { RepairUsageError, runRepairCommand } from "./repair/cli.ts";
+import { DirectRepairError } from "./repair/direct-run.ts";
+import { ReviewError } from "./repair/review.ts";
 
 const EXIT = { ok: 0, usage: 2, workflowFailed: 3, unexpected: 4 } as const;
 
@@ -57,6 +60,16 @@ Repair authorization (local files only; no worker is launched):
   --export-repair-handoff           Export a verified handoff from a finished run checkpoint; requires --run-id.
   --authorize-repair <digest>       Record authorization for the exact full plan digest; requires --run-id.
                                   This records approval only. Tirion execution is not implemented by this command.
+
+Repair run (launches the real Tirion CLI on a disposable clone; needs a handoff and an authorization recorded above):
+  --run-repair                      Clone the failing commit, reproduce the failure, run Tirion (pinned provider/model), capture its
+                                  diff, run lint/typecheck/test, and write the proposal. Needs --run-id. Never commits, pushes or merges.
+  --repo-path <dir>                 Local clone of the failing repository (default: ../<repository name>). Only read.
+  --tirion-path <file>              Tirion executable (default: REDLINE_TIRION_PATH, else tirion on PATH).
+  --tirion-user-settings <file>     Tirion user settings holding the provider credential reference (default: Tirion's own location).
+  --repair-deadline-seconds <n>     Worker deadline (30-3600, default 900).
+  --review-repair                   Serve the latest proposal on 127.0.0.1 with approve and reject buttons. Needs --run-id.
+  --decide-repair <approved|rejected>  Record the human decision without a browser (--note <text> optional). Needs --run-id.
 
 SonarQube Cloud (read-only, GitHub mode only; sample fixtures are never looked up):
   SONAR_TOKEN                   Token with Browse permission on the project. Environment only; never logged.
@@ -133,6 +146,15 @@ async function main(): Promise<number> {
         "github-run": { type: "string" },
         "export-repair-handoff": { type: "boolean" },
         "authorize-repair": { type: "string" },
+        "run-repair": { type: "boolean" },
+        "review-repair": { type: "boolean" },
+        "decide-repair": { type: "string" },
+        "repo-path": { type: "string" },
+        "tirion-path": { type: "string" },
+        "tirion-user-settings": { type: "string" },
+        "repair-deadline-seconds": { type: "string" },
+        note: { type: "string" },
+        port: { type: "string" },
         "poll-interval-seconds": { type: "string" },
         "lookback-hours": { type: "string" },
         "max-runs-per-poll": { type: "string" },
@@ -153,6 +175,34 @@ async function main(): Promise<number> {
   if (values.help) {
     console.log(USAGE);
     return EXIT.ok;
+  }
+
+  const repairing = values["run-repair"] === true || values["review-repair"] === true || values["decide-repair"] !== undefined;
+  if (repairing) {
+    try {
+      if ([values["run-repair"] === true, values["review-repair"] === true, values["decide-repair"] !== undefined].filter(Boolean).length !== 1) {
+        throw new UsageError("use exactly one of --run-repair, --review-repair and --decide-repair");
+      }
+      if (values["run-id"] === undefined) throw new UsageError("repair commands require --run-id");
+      for (const flag of ["github", "watch", "github-run", "fixture", "model", "model-script", "investigator-timeout-ms", "crash-during", "crash-after", "hang-during", "export-repair-handoff", "authorize-repair"] as const) {
+        if (values[flag] !== undefined) throw new UsageError(`--${flag} cannot be used with a repair command`);
+      }
+      const projectRoot = fileURLToPath(new URL("..", import.meta.url));
+      const runDir = runDirectory(values["runs-dir"] ?? join(projectRoot, "runs"), values["run-id"]);
+      return await runRepairCommand(values, runDir, projectRoot, EXIT);
+    } catch (error) {
+      if (error instanceof UsageError || error instanceof RepairUsageError) {
+        console.error(`${error.message}\n\n${USAGE}`);
+        return EXIT.usage;
+      }
+      if (error instanceof RepairHandoffError || error instanceof AuthorizationError || error instanceof DirectRepairError || error instanceof ReviewError) {
+        console.error(`repair error: ${error.message}`);
+        return EXIT.usage;
+      }
+      const { message: described, code } = describeError(error);
+      console.error(`repair command error${code ? ` (${code})` : ""}: ${described}`);
+      return EXIT.unexpected;
+    }
   }
 
   const exportingHandoff = values["export-repair-handoff"] === true;

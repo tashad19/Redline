@@ -258,6 +258,11 @@ function parseAuthorizationRecord(path: string): RepairAuthorizationRecord {
   return { ...(body as RepairAuthorizationRecordBody), contentDigest: storedDigest };
 }
 
+/** Reads and verifies a recorded human authorization (digest, format, identity). It does not compare it with a handoff. */
+export function readRepairAuthorization(path: string): RepairAuthorizationRecord {
+  return parseAuthorizationRecord(path);
+}
+
 export function authorizeVerifiedRepairHandoff(
   handoffPath: string,
   suppliedDigest: string | undefined,
@@ -313,6 +318,35 @@ export function authorizeVerifiedRepairHandoff(
   } finally {
     releaseHandoff();
   }
+}
+
+export type CheckpointContext = {
+  failure: FailedCiRun;
+  investigation: Investigation;
+  sonar: SonarIntelligence;
+  localization: Localization | undefined;
+  plan: RepairPlan;
+  verification: VerificationResult;
+};
+
+/** The validated stage outputs of a finished checkpoint. Every stage output is parsed again, never trusted as stored. */
+export function readCheckpointContext(checkpoint: unknown): CheckpointContext {
+  if (!isRecord(checkpoint) || !isRecord(checkpoint.state) || !isRecord(checkpoint.state.nodes)) throw new RepairHandoffError("checkpoint has no workflow node state");
+  const nodes = checkpoint.state.nodes;
+  const content = (name: string): unknown => {
+    const node = nodes[name];
+    if (!isRecord(node) || !("content" in node)) throw new RepairHandoffError(`checkpoint is missing the ${name} stage output`);
+    return node.content;
+  };
+  const localizationValue = content("localize_failure");
+  return {
+    failure: parseFailedCiRun("repair-handoff", content("load_failure")),
+    investigation: parseInvestigation("repair-handoff", content("investigate_failure")),
+    sonar: parseSonarIntelligence("repair-handoff", content("gather_sonar_intelligence")),
+    localization: localizationValue === null ? undefined : parseLocalization("repair-handoff", localizationValue),
+    plan: parseRepairPlan("repair-handoff", content("plan_repair")),
+    verification: parseVerification("repair-handoff", content("verify_plan"))
+  };
 }
 
 export function createRepairHandoffFromCheckpoint(runId: string, checkpoint: unknown, now: Date = new Date()): VerifiedRepairHandoff | null {

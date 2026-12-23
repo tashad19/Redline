@@ -26,3 +26,16 @@ export {
   RepairHandoffError
 } from "./handoff.ts";
 export type { RepairAuthorizationRecord, VerifiedRepairHandoff } from "./handoff.ts";
+// Brokered writes (Windows). Nothing here launches Tirion or accepts a repair.
+export { encodeProposalFrame, parseProposalFrame, preflightReplacement, ProposalError } from "./proposal.ts";
+export { BrokerJournal, inspectJournal, JournalError } from "./broker-journal.ts";
+export { changedLineCount, RepairBroker, BrokerError } from "./broker.ts";
+export type { BrokerConfig, BrokerRecovery, ProposalDecision, TrustedBaselineFile } from "./broker.ts";
+export { assessBrokerJournal, brokerFindings } from "./broker-evidence.ts";
+export type { BrokerEvidence } from "./broker-evidence.ts";
+export { harvestWorkerChanges } from "./harvest.ts";
+export { ensureNativeHelper, inspectFile, replaceFile, NativeError } from "./winnative.ts";
+export { buildContainerEnv, createSourceSnapshot, prepareWorkerLayout, removeWorkerLayout, runWorkerInContainer, supervisorExposure, SandboxError } from "./sandbox.ts";
+export type { WorkerLayout } from "./sandbox.ts";
+export { ACCEPTANCE_BLOCKERS, recoverBrokeredRepair, runBrokeredRepair } from "./supervisor.ts";
+export type { BrokeredRepairInput, BrokeredRepairResult } from "./supervisor.ts";
