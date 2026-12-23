@@ -1,0 +1,10 @@
+{"ts":"2026-12-22T22:32:04.050Z","phase":"after_superstep","superstep":0,"completed":["input"],"next":["load_failure"]}
+{"ts":"2026-12-22T22:32:09.570Z","phase":"after_superstep","superstep":1,"completed":["input","load_failure"],"next":["investigate_failure"]}
+{"ts":"2026-12-22T22:38:29.061Z","phase":"after_superstep","superstep":2,"completed":["input","load_failure","investigate_failure"],"next":["localize_failure"]}
+{"ts":"2026-12-22T22:38:30.734Z","phase":"after_superstep","superstep":3,"completed":["input","load_failure","investigate_failure","localize_failure"],"next":["gather_sonar_intelligence"]}
+{"ts":"2026-12-22T22:38:32.594Z","phase":"after_superstep","superstep":4,"completed":["input","load_failure","investigate_failure","localize_failure","gather_sonar_intelligence"],"next":["plan_repair"]}
+{"ts":"2026-12-22T22:38:32.604Z","phase":"after_superstep","superstep":5,"completed":["input","load_failure","investigate_failure","localize_failure","gather_sonar_intelligence","plan_repair"],"next":["verify_plan"]}
+{"ts":"2026-12-22T22:38:32.613Z","phase":"after_superstep","superstep":6,"completed":["input","load_failure","investigate_failure","localize_failure","gather_sonar_intelligence","plan_repair","verify_plan"],"next":["write_morning_report"]}
+{"ts":"2026-12-22T22:38:32.637Z","phase":"after_superstep","superstep":7,"completed":["input","load_failure","investigate_failure","localize_failure","gather_sonar_intelligence","plan_repair","verify_plan","write_morning_report"],"next":["final"]}
+{"ts":"2026-12-22T22:38:32.643Z","phase":"after_superstep","superstep":8,"completed":["input","load_failure","investigate_failure","localize_failure","gather_sonar_intelligence","plan_repair","verify_plan","write_morning_report","final"],"next":[]}
+{"ts":"2026-12-22T22:38:32.649Z","phase":"finished","superstep":8,"completed":["input","load_failure","investigate_failure","localize_failure","gather_sonar_intelligence","plan_repair","verify_plan","write_morning_report","final"],"next":[]}

@@ -1,0 +1,183 @@
+{
+  "runId": "gh-dispatch-api-51179756875-a1-d7ef77",
+  "generatedAt": "2026-12-22T22:43:46.478Z",
+  "outcome": "escalated",
+  "headline": "Escalated to a human; no code was changed.",
+  "counts": {
+    "failuresInvestigated": 1,
+    "plansVerified": 0,
+    "escalated": 1
+  },
+  "history": {
+    "processes": 1,
+    "resumes": 0,
+    "reexecutedStages": [],
+    "investigatorModelCalls": 1,
+    "investigator": {
+      "workflowAttempts": 1,
+      "failedAttempts": 0,
+      "modelTurns": 1,
+      "providerRequests": 1,
+      "failedProviderRequests": 0,
+      "providerRetries": 0,
+      "modelLatencyMs": 174587,
+      "inputTokens": 3792,
+      "outputTokens": 331,
+      "failedRequestsByCause": [],
+      "failedAttemptsByCause": []
+    }
+  },
+  "repairHandoff": {
+    "artifactPath": "repair/handoff.json",
+    "planDigest": "c18bfba7e919b6fe3a8391d704741f4d4b518fefbb4610cd4d9b72e0a2e95031",
+    "eligible": false,
+    "blockedReasons": [
+      "plan action is escalate, not attempt_fix",
+      "plan risk is high",
+      "the plan requires human review",
+      "category dependency is not repairable by a worker",
+      "scope cannot be authorized: package.json is a protected path and cannot be authorized for a worker"
+    ]
+  },
+  "sonar": {
+    "schemaVersion": 1,
+    "status": "available",
+    "reasonCode": null,
+    "reason": null,
+    "host": "https://sonarcloud.io",
+    "projectKey": "tashad19_dispatch-api",
+    "fetchedAt": "2026-12-22T22:43:46.447Z",
+    "subject": {
+      "pullRequest": 8,
+      "branch": "chore/bump-types-node",
+      "commitSha": "716631514403e11c8f6753263fb159de5ce78ed0"
+    },
+    "analysis": {
+      "scope": "baseline_main",
+      "pullRequest": null,
+      "branch": "main",
+      "analysisDate": "2026-12-20T15:25:21+0000",
+      "commitSha": "0abce773069db00b8f73e1b1a5167648181ca6e5",
+      "commitMatch": "different",
+      "note": "SonarQube has no analysis of pull request #8; these are the main-branch baseline figures, which say nothing about this change"
+    },
+    "qualityGate": {
+      "state": "available",
+      "data": {
+        "status": "OK",
+        "conditions": [
+          {
+            "metric": "new_reliability_rating",
+            "status": "OK",
+            "comparator": "GT",
+            "threshold": "1",
+            "actual": "1"
+          },
+          {
+            "metric": "new_security_rating",
+            "status": "OK",
+            "comparator": "GT",
+            "threshold": "1",
+            "actual": "1"
+          },
+          {
+            "metric": "new_maintainability_rating",
+            "status": "OK",
+            "comparator": "GT",
+            "threshold": "1",
+            "actual": "1"
+          },
+          {
+            "metric": "new_security_hotspots_reviewed",
+            "status": "OK",
+            "comparator": "LT",
+            "threshold": "100",
+            "actual": "100.0"
+          }
+        ]
+      }
+    },
+    "metrics": {
+      "state": "available",
+      "data": [
+        {
+          "key": "bugs",
+          "value": "1"
+        },
+        {
+          "key": "vulnerabilities",
+          "value": "1"
+        },
+        {
+          "key": "code_smells",
+          "value": "0"
+        },
+        {
+          "key": "security_hotspots",
+          "value": "0"
+        },
+        {
+          "key": "coverage",
+          "value": null
+        },
+        {
+          "key": "duplicated_lines_density",
+          "value": "0.0"
+        },
+        {
+          "key": "new_bugs",
+          "value": "0"
+        },
+        {
+          "key": "new_vulnerabilities",
+          "value": "0"
+        },
+        {
+          "key": "new_code_smells",
+          "value": "0"
+        },
+        {
+          "key": "new_security_hotspots",
+          "value": "0"
+        },
+        {
+          "key": "new_coverage",
+          "value": null
+        },
+        {
+          "key": "new_duplicated_lines_density",
+          "value": null
+        }
+      ]
+    },
+    "issues": {
+      "state": "available",
+      "data": {
+        "query": "changed_files",
+        "total": 0,
+        "truncated": false,
+        "items": []
+      }
+    }
+  },
+  "localization": {
+    "schemaVersion": 1,
+    "status": "not_applicable",
+    "reason": "no_failing_test_in_log",
+    "detail": "the job log names no failing test file",
+    "commitSha": "716631514403e11c8f6753263fb159de5ce78ed0",
+    "failingTests": [],
+    "candidates": [],
+    "otherChangedFiles": [],
+    "unresolvedImports": [],
+    "limits": {
+      "filesRead": 0,
+      "budgetExhausted": false,
+      "failingTestsOmitted": 0,
+      "nonRelativeImportsSkipped": 0,
+      "unreadableFiles": 0
+    }
+  },
+  "markdownPath": "D:\\Hackathons and Job Assignments\\Night Shift - WeMakeDevs\\Redline\\runs\\six-hour-20261223-035829\\gh-dispatch-api-51179756875-a1-d7ef77\\morning-report.md",
+  "markdown": "# Redline Morning Report\n\nRun `gh-dispatch-api-51179756875-a1-d7ef77` · generated 2026-12-22T22:43:46.478Z\n\n> Source: **real GitHub API data** for `tashad19/dispatch-api` run 51179756875 (attempt 1), fetched read-only at 2026-12-22T22:40:50.659Z. Nothing was written to GitHub or SonarQube. No Tirion changes were made.\n\n**Escalated to a human; no code was changed.**\n\n| Failures investigated | Plans verified | Escalated |\n|---|---|---|\n| 1 | 0 | 1 |\n\n## Incident\n\n- Repository: tashad19/dispatch-api\n- Commit: `716631514403e11c8f6753263fb159de5ce78ed0` on `chore/bump-types-node` · event: pull_request\n- Pull request: [#8 chore(deps): bump @types/node to v24](https://github.com/tashad19/dispatch-api/pull/8) by tashad19\n- Workflow: [CI / verify](https://github.com/tashad19/dispatch-api/actions/runs/51179756875), attempt 1, step \"Install dependencies\"\n- Changed files: 1 (from the pull request)\n\n## Diagnosis\n\n- Category: **dependency** · confidence: 95%\n- Root cause: The npm ci command failed because the package-lock.json does not match the updated package.json after bumping @types/node to v24.19.5, causing version conflicts with @types/node@22.20.8 and undici-types@6.21.0 in the lock file.\n- Recommended next action: `attempt_repair`: Run `npm install` after updating package.json to regenerate the lock file with the new @types/node version.\n- Estimated repair risk: **low** · human review requested by the investigator: **no**\n- Investigated by: Failure Investigator (Omega agent, read-only) using `ollama:qwen3:4b`: 1 model call, 0 repairs, 3792 input + 331 generated tokens, 4123 tokens in total, 1 provider request, first byte after 78 s\n\nEvidence from the job log (each line was checked against the supplied log):\n\n```text\nL163: npm error `npm ci` can only install packages when your package.json and package-lock.json or npm-shrinkwrap.json are in sync. Please update your lock file with `npm install` before continuing.\nL165: npm error Invalid: lock file's @types/node@22.20.8 does not satisfy @types/node@24.19.5\nL166: npm error Invalid: lock file's undici-types@6.21.0 does not satisfy undici-types@7.24.6\n```\n\n## Failure localisation\n\n- Test-to-source localization: **not applicable**: the job log names no failing test file\n\nHow localisation affected the repair decision:\n\n- Test-to-source localization is only used for test failures, and this is a dependency failure.\n\n## SonarQube\n\n- SonarQube data: **available** for project `tashad19_dispatch-api` on https://sonarcloud.io, fetched 2026-12-22T22:43:46.447Z (read-only)\n- Findings are from: **main-branch baseline only** (`main`), not an analysis of this change, analysed 2026-12-20T15:25:21+0000; commit `0abce773069db00b8f73e1b1a5167648181ca6e5` is **not** the failing commit `716631514403e11c8f6753263fb159de5ce78ed0`\n- Why this analysis: SonarQube has no analysis of pull request #8; these are the main-branch baseline figures, which say nothing about this change\n- Quality gate: **PASSED** (OK) for the main-branch baseline, not evidence about this change\n- Metrics: bugs 1 · vulnerabilities 1 · code_smells 0 · security_hotspots 0 · coverage not reported · duplicated_lines_density 0.0 · new_bugs 0 · new_vulnerabilities 0 · new_code_smells 0 · new_security_hotspots 0 · new_coverage not reported · new_duplicated_lines_density not reported\n- Open issues in files this change touches: 0\n\nHow SonarQube affected the repair decision:\n\n- SonarQube did not change the decision, which was already escalate (dependency-change-needs-approval). SonarQube: the findings are the main-branch baseline, not this change.\n\n## Repair plan\n\n- Action: **escalate** · risk: **high** · rule: `dependency-change-needs-approval`\n- Make no code change; escalate to a human with the evidence gathered.\n- Expected files: `package.json`\n- Why this is safe: Dependency and lockfile changes affect the supply chain and need a human decision.\n\n## Plan verification (dry run)\n\n- PASS `evidence-present`: 3 evidence lines cited\n- PASS `evidence-matches-log`: every cited line and file appears verbatim in the job log\n- PASS `plan-matches-investigation`: plan category, root cause and evidence agree with the investigation\n- PASS `scope-within-pull-request`: 1 expected files, all changed by the pull request\n- PASS `trust-boundary`: action escalate is permitted for high risk (dependency-change-needs-approval)\n- PASS `sonar-consistency`: SonarQube: the findings are the main-branch baseline, not this change.\n- PASS `scope-basis`: 1 expected files: 1 by log evidence, 0 by a verified import from a failing test\n\n_Dry run: no code was modified and no tests were run. Re-analysis of a fix by SonarQube belongs to a later milestone; the SonarQube and repository data above was only read._\n\n## Verified-plan handoff\n\n- Artifact: `repair/handoff.json`\n- Full plan digest: `c18bfba7e919b6fe3a8391d704741f4d4b518fefbb4610cd4d9b72e0a2e95031`\n- Authorization eligibility: **blocked**\n  - plan action is escalate, not attempt_fix\n  - plan risk is high\n  - the plan requires human review\n  - category dependency is not repairable by a worker\n  - scope cannot be authorized: package.json is a protected path and cannot be authorized for a worker\n- This milestone records explicit authorization only; it does not launch Tirion.\n\n## Run history\n\n- Processes that worked on this run: 1 (0 resumed from a checkpoint)\n- Stages re-executed after an interruption or failure: none\n- Investigator model calls across all processes: 1 (a model call is a response, or a turn that failed)\n- Investigation attempts: 1\n- Model server requests: 1 sent, 0 failed, 0 sent again after a failure inside the provider\n- Total time in model requests, failed ones included: 175 s\n- Tokens in successful responses: 3792 input, 331 generated\n\n## Needs your attention\n\n- A human decision is required; see the diagnosis above.\n\nNo code was modified. No pull requests were created or merged.\n"
+}

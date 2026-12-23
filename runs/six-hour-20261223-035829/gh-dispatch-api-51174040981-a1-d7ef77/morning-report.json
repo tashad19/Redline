@@ -1,0 +1,177 @@
+{
+  "runId": "gh-dispatch-api-51174040981-a1-d7ef77",
+  "generatedAt": "2026-12-22T22:32:03.989Z",
+  "outcome": "fix_plan_verified",
+  "headline": "A repair plan was verified and is ready for the coding worker; no code has been changed.",
+  "counts": {
+    "failuresInvestigated": 1,
+    "plansVerified": 1,
+    "escalated": 0
+  },
+  "history": {
+    "processes": 1,
+    "resumes": 0,
+    "reexecutedStages": [],
+    "investigatorModelCalls": 1,
+    "investigator": {
+      "workflowAttempts": 1,
+      "failedAttempts": 0,
+      "modelTurns": 1,
+      "providerRequests": 1,
+      "failedProviderRequests": 0,
+      "providerRetries": 0,
+      "modelLatencyMs": 196971,
+      "inputTokens": 3427,
+      "outputTokens": 234,
+      "failedRequestsByCause": [],
+      "failedAttemptsByCause": []
+    }
+  },
+  "repairHandoff": {
+    "artifactPath": "repair/handoff.json",
+    "planDigest": "3c023812e44850ebfab24defd91769bc891ee9c991932fb0022de81ad8927f02",
+    "eligible": true,
+    "blockedReasons": []
+  },
+  "sonar": {
+    "schemaVersion": 1,
+    "status": "available",
+    "reasonCode": null,
+    "reason": null,
+    "host": "https://sonarcloud.io",
+    "projectKey": "tashad19_dispatch-api",
+    "fetchedAt": "2026-12-22T22:32:03.950Z",
+    "subject": {
+      "pullRequest": 5,
+      "branch": "feat/insurance-minimum-env",
+      "commitSha": "98438944375ba865ac3c1ef4754759cc323fc58a"
+    },
+    "analysis": {
+      "scope": "baseline_main",
+      "pullRequest": null,
+      "branch": "main",
+      "analysisDate": "2026-12-20T15:25:21+0000",
+      "commitSha": "0abce773069db00b8f73e1b1a5167648181ca6e5",
+      "commitMatch": "different",
+      "note": "SonarQube has no analysis of pull request #5; these are the main-branch baseline figures, which say nothing about this change"
+    },
+    "qualityGate": {
+      "state": "available",
+      "data": {
+        "status": "OK",
+        "conditions": [
+          {
+            "metric": "new_reliability_rating",
+            "status": "OK",
+            "comparator": "GT",
+            "threshold": "1",
+            "actual": "1"
+          },
+          {
+            "metric": "new_security_rating",
+            "status": "OK",
+            "comparator": "GT",
+            "threshold": "1",
+            "actual": "1"
+          },
+          {
+            "metric": "new_maintainability_rating",
+            "status": "OK",
+            "comparator": "GT",
+            "threshold": "1",
+            "actual": "1"
+          },
+          {
+            "metric": "new_security_hotspots_reviewed",
+            "status": "OK",
+            "comparator": "LT",
+            "threshold": "100",
+            "actual": "100.0"
+          }
+        ]
+      }
+    },
+    "metrics": {
+      "state": "available",
+      "data": [
+        {
+          "key": "bugs",
+          "value": "1"
+        },
+        {
+          "key": "vulnerabilities",
+          "value": "1"
+        },
+        {
+          "key": "code_smells",
+          "value": "0"
+        },
+        {
+          "key": "security_hotspots",
+          "value": "0"
+        },
+        {
+          "key": "coverage",
+          "value": null
+        },
+        {
+          "key": "duplicated_lines_density",
+          "value": "0.0"
+        },
+        {
+          "key": "new_bugs",
+          "value": "0"
+        },
+        {
+          "key": "new_vulnerabilities",
+          "value": "0"
+        },
+        {
+          "key": "new_code_smells",
+          "value": "0"
+        },
+        {
+          "key": "new_security_hotspots",
+          "value": "0"
+        },
+        {
+          "key": "new_coverage",
+          "value": null
+        },
+        {
+          "key": "new_duplicated_lines_density",
+          "value": null
+        }
+      ]
+    },
+    "issues": {
+      "state": "available",
+      "data": {
+        "query": "changed_files",
+        "total": 0,
+        "truncated": false,
+        "items": []
+      }
+    }
+  },
+  "localization": {
+    "schemaVersion": 1,
+    "status": "not_applicable",
+    "reason": "no_failing_test_in_log",
+    "detail": "the job log names no failing test file",
+    "commitSha": "98438944375ba865ac3c1ef4754759cc323fc58a",
+    "failingTests": [],
+    "candidates": [],
+    "otherChangedFiles": [],
+    "unresolvedImports": [],
+    "limits": {
+      "filesRead": 0,
+      "budgetExhausted": false,
+      "failingTestsOmitted": 0,
+      "nonRelativeImportsSkipped": 0,
+      "unreadableFiles": 0
+    }
+  },
+  "markdownPath": "D:\\Hackathons and Job Assignments\\Night Shift - WeMakeDevs\\Redline\\runs\\six-hour-20261223-035829\\gh-dispatch-api-51174040981-a1-d7ef77\\morning-report.md",
+  "markdown": "# Redline Morning Report\n\nRun `gh-dispatch-api-51174040981-a1-d7ef77` · generated 2026-12-22T22:32:03.989Z\n\n> Source: **real GitHub API data** for `tashad19/dispatch-api` run 51174040981 (attempt 1), fetched read-only at 2026-12-22T22:28:44.881Z. Nothing was written to GitHub or SonarQube. No Tirion changes were made.\n\n**A repair plan was verified and is ready for the coding worker; no code has been changed.**\n\n| Failures investigated | Plans verified | Escalated |\n|---|---|---|\n| 1 | 1 | 0 |\n\n## Incident\n\n- Repository: tashad19/dispatch-api\n- Commit: `98438944375ba865ac3c1ef4754759cc323fc58a` on `feat/insurance-minimum-env` · event: pull_request\n- Pull request: [#5 feat(pricing): allow insurance minimum premium override via env](https://github.com/tashad19/dispatch-api/pull/5) by tashad19\n- Workflow: [CI / verify](https://github.com/tashad19/dispatch-api/actions/runs/51174040981), attempt 1, step \"Type check\"\n- Changed files: 1 (from the pull request)\n\n## Diagnosis\n\n- Category: **type_check** · confidence: 95%\n- Root cause: The type check step failed because the `insuranceMinimumPremium` field in `src/pricing/rates.ts` is incorrectly typed as a string in the configuration, but the code expects a number. This causes a TypeScript error where a string value is being assigned to a numeric parameter.\n- Recommended next action: `attempt_repair`: Change the type of `insuranceMinimumPremium` from string to number in the configuration file to resolve the TypeScript type mismatch.\n- Estimated repair risk: **low** · human review requested by the investigator: **no**\n- Investigated by: Failure Investigator (Omega agent, read-only) using `ollama:qwen3:4b`: 1 model call, 0 repairs, 3427 input + 234 generated tokens, 3661 tokens in total, 1 provider request, first byte after 122 s\n\nEvidence from the job log (each line was checked against the supplied log):\n\n```text\nL185: ##[error]src/pricing/rates.ts(74,19): error TS2345: Argument of type 'string | 150' is not assignable to parameter of type 'number'.\n```\n\n## Failure localisation\n\n- Test-to-source localization: **not applicable**: the job log names no failing test file\n\nHow localisation affected the repair decision:\n\n- Test-to-source localization is only used for test failures, and this is a type_check failure.\n\n## SonarQube\n\n- SonarQube data: **available** for project `tashad19_dispatch-api` on https://sonarcloud.io, fetched 2026-12-22T22:32:03.950Z (read-only)\n- Findings are from: **main-branch baseline only** (`main`), not an analysis of this change, analysed 2026-12-20T15:25:21+0000; commit `0abce773069db00b8f73e1b1a5167648181ca6e5` is **not** the failing commit `98438944375ba865ac3c1ef4754759cc323fc58a`\n- Why this analysis: SonarQube has no analysis of pull request #5; these are the main-branch baseline figures, which say nothing about this change\n- Quality gate: **PASSED** (OK) for the main-branch baseline, not evidence about this change\n- Metrics: bugs 1 · vulnerabilities 1 · code_smells 0 · security_hotspots 0 · coverage not reported · duplicated_lines_density 0.0 · new_bugs 0 · new_vulnerabilities 0 · new_code_smells 0 · new_security_hotspots 0 · new_coverage not reported · new_duplicated_lines_density not reported\n- Open issues in files this change touches: 0\n\nHow SonarQube affected the repair decision:\n\n- SonarQube did not change the decision. SonarQube: the findings are the main-branch baseline, not this change.\n\n## Repair plan\n\n- Action: **attempt_fix** · risk: **medium** · rule: `type-error-fix`\n- Attempt a medium-risk type_check fix limited to src/pricing/rates.ts.\n- Expected files: `src/pricing/rates.ts`\n- Why this is safe: A compile error in files this pull request changed; attempted with extra verification.\n- Required verification before any pull request:\n  - tsc --noEmit passes\n  - Full test suite passes\n  - SonarQube quality gate compared with baseline\n  - Run a new SonarQube analysis of the fix; the figures available now do not describe this change\n\n## Plan verification (dry run)\n\n- PASS `evidence-present`: 1 evidence lines cited\n- PASS `evidence-matches-log`: every cited line and file appears verbatim in the job log\n- PASS `plan-matches-investigation`: plan category, root cause and evidence agree with the investigation\n- PASS `scope-within-pull-request`: 1 expected files, all changed by the pull request\n- PASS `trust-boundary`: action attempt_fix is permitted for medium risk (type-error-fix)\n- PASS `sonar-consistency`: SonarQube: the findings are the main-branch baseline, not this change.\n- PASS `scope-basis`: 1 expected files: 1 by log evidence, 0 by a verified import from a failing test\n\n_Dry run: no code was modified and no tests were run. Re-analysis of a fix by SonarQube belongs to a later milestone; the SonarQube and repository data above was only read._\n\n## Verified-plan handoff\n\n- Artifact: `repair/handoff.json`\n- Full plan digest: `3c023812e44850ebfab24defd91769bc891ee9c991932fb0022de81ad8927f02`\n- Authorization eligibility: **eligible**\n- This milestone records explicit authorization only; it does not launch Tirion.\n\n## Run history\n\n- Processes that worked on this run: 1 (0 resumed from a checkpoint)\n- Stages re-executed after an interruption or failure: none\n- Investigator model calls across all processes: 1 (a model call is a response, or a turn that failed)\n- Investigation attempts: 1\n- Model server requests: 1 sent, 0 failed, 0 sent again after a failure inside the provider\n- Total time in model requests, failed ones included: 197 s\n- Tokens in successful responses: 3427 input, 234 generated\n\n## Needs your attention\n\n- Review the handoff, then authorize it with `node src/cli.ts --authorize-repair 3c023812e44850ebfab24defd91769bc891ee9c991932fb0022de81ad8927f02 --run-id gh-dispatch-api-51174040981-a1-d7ef77`. This records approval only; no worker is launched.\n\nNo code was modified. No pull requests were created or merged.\n"
+}
