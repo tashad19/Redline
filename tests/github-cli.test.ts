@@ -6,7 +6,7 @@ import { after, describe, it } from "node:test";
 import { readLog } from "../src/engine/log.ts";
 import { checkpointPath } from "../src/engine/checkpoint-store.ts";
 import { writeFileAtomic } from "../src/engine/fs-util.ts";
-import { PathBoundaryError } from "../src/engine/safe-path.ts";
+import { PathBoundaryError, pathWithin } from "../src/engine/safe-path.ts";
 import { ledgerPath, stateDirectory, type LedgerEntry } from "../src/github/ledger.ts";
 import { latestAttemptPointer } from "../src/repair/direct-run.ts";
 import { readVerifiedRepairHandoff, repairHandoffPath } from "../src/repair/handoff.ts";
@@ -159,6 +159,21 @@ describe("github mode: usage and configuration errors", { concurrency: 4 }, () =
 
     const allowed = await runCli(["--export-repair-handoff", "--run-id", "test", "--runs-dir", join(inside, "new")]);
     assert.match(allowed.stderr, /has no workflow checkpoint/);
+  });
+
+  it("checks lexical containment before accessing a target and permits links within the boundary", () => {
+    const inside = tempDir();
+    const child = join(inside, "child");
+    mkdirSync(child);
+    symlinkSync(child, join(inside, "internal-link"), "junction");
+
+    assert.throws(() => pathWithin(inside, `${inside}-outside\u0000`), PathBoundaryError);
+    assert.equal(pathWithin(inside, join(inside, "internal-link", "new", "file")), join(child, "new", "file"));
+
+    const outside = mkdtempSync(join(tmpdir(), "redline-outside-"));
+    dirs.push(outside);
+    symlinkSync(outside, join(inside, "outside-link"), "junction");
+    assert.throws(() => pathWithin(inside, join(inside, "outside-link", "new", "file")), PathBoundaryError);
   });
 
   it("rejects links that redirect checkpoint and repair pointer paths", (t) => {

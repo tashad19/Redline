@@ -64,7 +64,7 @@ export async function runRepairCommand(values: Values, runDir: string, projectRo
   const deadlineSeconds = values["repair-deadline-seconds"] === undefined ? undefined : Number(values["repair-deadline-seconds"]);
   if (deadlineSeconds !== undefined && (!Number.isInteger(deadlineSeconds) || deadlineSeconds < 30 || deadlineSeconds > 3600)) throw new RepairUsageError("--repair-deadline-seconds must be 30-3600");
 
-  log(`starting repair for verified plan ${handoff.planDigest.slice(0, 12)}`);
+  log("starting repair for verified plan");
   const result = await runDirectRepair({ runDir, runId, repoPath, tirionPath, userSettingsPath, log, ...(deadlineSeconds === undefined ? {} : { deadlineSeconds }) });
   const files = writeProposalArtifacts(result.proposalPath);
   const proposal = result.proposal;

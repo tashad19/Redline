@@ -26,12 +26,29 @@ function canonicalPath(path: string): string {
   return join(realpathSync(existing), ...missing);
 }
 
-export function pathWithin(base: string, path: string): string {
-  const root = canonicalPath(base);
-  const target = canonicalPath(path);
+function containedRelative(root: string, target: string): string {
   const remainder = relative(root, target);
   if (remainder === ".." || remainder.startsWith(`..${sep}`) || isAbsolute(remainder)) {
     throw new PathBoundaryError();
+  }
+  return remainder;
+}
+
+export function pathWithin(base: string, path: string): string {
+  const remainder = containedRelative(resolve(base), resolve(path));
+  const root = canonicalPath(base);
+  let target = root;
+  for (const part of remainder.split(sep).filter(Boolean)) {
+    const candidate = join(target, part);
+    try {
+      lstatSync(candidate);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+      target = candidate;
+      continue;
+    }
+    target = realpathSync(candidate);
+    containedRelative(root, target);
   }
   return target;
 }

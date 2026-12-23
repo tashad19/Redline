@@ -140,6 +140,8 @@ npm test
 
 The Sonar CI workflow runs build, typecheck, tests with coverage, and SonarQube analysis on Windows. The optional real Tirion integration is disabled in CI.
 
+Run-data paths, including `--runs-dir`, must resolve within the project. Symlinks within that boundary are allowed, but escapes are rejected. These checks do not protect against concurrent filesystem replacement.
+
 ### Run with a local fixture
 
 ```powershell

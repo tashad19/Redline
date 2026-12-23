@@ -18,24 +18,55 @@ function githubUrl(value: string | null): string | null {
   }
 }
 
-/** Only convert explicit-offset timestamps; timezone-less input is not assumed to be UTC. */
-function timestamp(value: string | null): string {
+// ---------------------------------------------------------------------------
+// Time. Only explicit-offset timestamps are converted; timezone-less input is
+// never assumed to be UTC. IST (UTC+05:30) is shown as a convenience view.
+// ---------------------------------------------------------------------------
+
+const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|([+-])(\d{2}):(\d{2}))$/i;
+const IST_OFFSET_MS = 330 * 60_000;
+const pad = (value: number): string => String(value).padStart(2, "0");
+
+function parseTimestamp(value: string | null): Date | null {
+  if (value === null || value === "") return null;
+  const parts = TIMESTAMP.exec(value);
+  if (parts === null) return null;
+  const date = new Date(value);
+  const offset = (parts[8] === "-" ? -1 : 1) * (Number(parts[9] ?? 0) * 60 + Number(parts[10] ?? 0));
+  const local = new Date(date.getTime() + offset * 60_000);
+  // Date parsing can normalize impossible calendar dates; do not silently change them.
+  const exact = !Number.isNaN(date.getTime()) && local.getUTCFullYear() === Number(parts[1]) &&
+    local.getUTCMonth() + 1 === Number(parts[2]) && local.getUTCDate() === Number(parts[3]) &&
+    local.getUTCHours() === Number(parts[4]) && local.getUTCMinutes() === Number(parts[5]) &&
+    local.getUTCSeconds() === Number(parts[6] ?? 0);
+  return exact ? date : null;
+}
+
+function fields(date: Date): { day: string; clock: string } {
+  return {
+    day: `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`,
+    clock: `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`
+  };
+}
+
+const utc = (date: Date) => fields(date);
+const ist = (date: Date) => fields(new Date(date.getTime() + IST_OFFSET_MS));
+
+/** Full date and time: UTC first, with an IST convenience line. */
+function stamp(value: string | null): string {
   if (value === null || value === "") return '<span class="muted">Not reported</span>';
-  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|([+-])(\d{2}):(\d{2}))$/i.exec(value);
-  if (parts !== null) {
-    const date = new Date(value);
-    const offset = (parts[8] === "-" ? -1 : 1) * (Number(parts[9] ?? 0) * 60 + Number(parts[10] ?? 0));
-    const local = new Date(date.getTime() + offset * 60_000);
-    // Date parsing can normalize impossible calendar dates; do not silently change them.
-    if (!Number.isNaN(date.getTime()) && local.getUTCFullYear() === Number(parts[1]) &&
-      local.getUTCMonth() + 1 === Number(parts[2]) && local.getUTCDate() === Number(parts[3]) &&
-      local.getUTCHours() === Number(parts[4]) && local.getUTCMinutes() === Number(parts[5]) &&
-      local.getUTCSeconds() === Number(parts[6] ?? 0)) {
-      const iso = date.toISOString();
-      return `<time datetime="${escapeHtml(iso)}">${escapeHtml(iso.replace("T", " ").replace("Z", " UTC"))}</time>`;
-    }
-  }
-  return `<span>Unrecognized timestamp: ${escapeHtml(value)}</span>`;
+  const date = parseTimestamp(value);
+  if (date === null) return `<span class="muted">Unrecognized timestamp: ${escapeHtml(value)}</span>`;
+  const u = utc(date), i = ist(date);
+  return `<time datetime="${escapeHtml(date.toISOString())}"><span class="ts-utc">${u.day} ${u.clock} UTC</span><span class="ts-ist">${i.day} ${i.clock.slice(0, 5)} IST</span></time>`;
+}
+
+/** Time of day only, for rows that sit under a day divider. */
+function clock(value: string | null): string {
+  if (value === null || value === "") return '<span class="muted">Time unavailable</span>';
+  const date = parseTimestamp(value);
+  if (date === null) return `<span class="muted">Unrecognized timestamp: ${escapeHtml(value)}</span>`;
+  return `<time datetime="${escapeHtml(date.toISOString())}"><span class="ts-utc">${utc(date).clock} UTC</span><span class="ts-ist">${ist(date).clock.slice(0, 5)} IST</span></time>`;
 }
 
 function toneClass(tone: DigestIncident["tone"]): string {
@@ -55,24 +86,170 @@ function sourceBadge(source: DigestIncident["source"]): string {
   }
 }
 
-function metrics(items: DigestMetric[], empty: string): string {
-  if (items.length === 0) return `<p class="empty">${escapeHtml(empty)}</p>`;
-  return `<div class="metric-grid">${items.map((item) => `<article class="metric">
-    <h3>${text(item.label)}</h3><p class="metric-value">${text(item.value)}</p><p class="metric-detail">${text(item.detail)}</p>
-  </article>`).join("")}</div>`;
+type Accent = "red" | "amber" | "green" | "blue" | "dim";
+
+/** Colour accent for a metric. Unknown labels fall back to blue. */
+function accent(label: string): Accent {
+  if (/validated/i.test(label)) return "green";
+  if (/escalat/i.test(label)) return "red";
+  if (/reject|unresolved|awaiting/i.test(label)) return "amber";
+  if (/failures? detected/i.test(label)) return "red";
+  if (/poll|attempt/i.test(label)) return "dim";
+  return "blue";
+}
+
+const count = (value: string): number | null => (/^\d+$/.test(value) ? Number(value) : null);
+const emptyState = (message: string): string => `<p class="empty">${escapeHtml(message)}</p>`;
+
+/** Visual treatment for recorded lines; the text itself is never altered. */
+function lineClass(line: string): string {
+  if (/^(?:Escalation|Reason|Worker evidence):/.test(line)) return "flag";
+  if (/^Line \d+:|^##\[/.test(line)) return "code";
+  if (/^(?:Main-branch baseline only|A verified plan is a dry run|No repaired-code|A decision alone)/i.test(line)) return "note";
+  return "";
 }
 
 function list(items: string[], empty: string): string {
-  if (items.length === 0) return `<p class="empty">${escapeHtml(empty)}</p>`;
-  return `<ul class="detail-list">${items.map((item) => `<li>${text(item)}</li>`).join("")}</ul>`;
+  if (items.length === 0) return emptyState(empty);
+  return `<ul class="lines">${items.map((item) => {
+    const kind = lineClass(item);
+    return `<li${kind === "" ? "" : ` class="${kind}"`}>${text(item)}</li>`;
+  }).join("")}</ul>`;
+}
+
+// -- Night at a glance ------------------------------------------------------
+
+function tiles(items: DigestMetric[]): string {
+  if (items.length === 0) return emptyState("No session metrics were reported.");
+  const grid = items.map((item) => `<article class="tile a-${accent(item.label)}${item.value === "0" ? " is-zero" : ""}">
+    <h3>${text(item.label)}</h3><p class="tile-value">${text(item.value)}</p></article>`).join("");
+  const rows = items.filter((item) => item.detail !== "").map((item) => `<dt>${text(item.label)}</dt><dd>${text(item.detail)}</dd>`).join("");
+  const rules = rows === "" ? "" : `<details class="rules"><summary>How these numbers are counted</summary><dl>${rows}</dl></details>`;
+  return `<div class="tiles">${grid}</div>${rules}`;
+}
+
+// -- Outcome breakdown ------------------------------------------------------
+
+function outcomes(items: DigestMetric[]): string {
+  if (items.length === 0) return emptyState("No outcome breakdown was reported.");
+  const values = items.map((item) => count(item.value));
+  const max = Math.max(1, ...values.map((value) => value ?? 0));
+  const rows = items.map((item, index) => {
+    const value = values[index] ?? null;
+    const width = value === null ? 0 : Math.round((value / max) * 1000) / 10;
+    return `<li class="bar-row a-${accent(item.label)}${value === 0 ? " is-zero" : ""}">
+      <div class="bar-text"><span class="bar-label">${text(item.label)}</span><span class="bar-note">${text(item.detail)}</span></div>
+      <div class="bar-track"><span class="bar-fill" style="width:${width}%"></span></div>
+      <span class="bar-value">${text(item.value)}</span></li>`;
+  }).join("");
+  return `<ul class="bars">${rows}</ul>`;
+}
+
+// -- Human attention --------------------------------------------------------
+
+function attention(items: string[], incidents: DigestIncident[]): string {
+  if (items.length === 0) return `<div class="panel">${emptyState("No items requiring human attention were reported.")}</div>`;
+  const index = new Map(incidents.map((item, position) => [item.id, position] as const));
+  const groups = new Map<string, string[]>();
+  for (const item of items) {
+    const match = /^(\S+): ([\s\S]+)$/.exec(item);
+    const owner = match?.[1] ?? "";
+    const known = match !== null && index.has(owner);
+    const key = known ? owner : "";
+    groups.set(key, [...(groups.get(key) ?? []), known ? (match[2] ?? item) : item]);
+  }
+  const cards = [...groups].map(([key, lines]) => {
+    const position = index.get(key);
+    const owner = position === undefined ? undefined : incidents[position];
+    const tone = owner !== undefined && owner.tone === "bad" ? "bad" : "warn";
+    const head = owner === undefined || position === undefined
+      ? '<span class="chip">General</span>'
+      : `<a class="chip" href="#inc-${position}">${text(owner.id)}</a><span class="badge ${toneClass(owner.tone)}">${text(owner.status)}</span>`;
+    return `<article class="attn tone-${tone}"><header>${head}</header>${list(lines, "No details were reported.")}</article>`;
+  }).join("");
+  return `<div class="attn-grid">${cards}</div>`;
+}
+
+// -- Night strip: every recorded event on one baseline ----------------------
+
+const isRoutine = (event: DigestTimelineEvent): boolean => event.title === "Checkpoint saved" && event.tone === "neutral";
+
+function nightStrip(digest: NightDigest): string {
+  const start = parseTimestamp(digest.session.start), end = parseTimestamp(digest.session.end);
+  if (start === null || end === null || end.getTime() <= start.getTime()) {
+    return `<div class="strip">${emptyState("The recorded session window is incomplete, so the night strip is not drawn.")}</div>`;
+  }
+  const span = end.getTime() - start.getTime();
+  let unplaced = 0;
+  const ticks: string[] = [];
+  for (const event of digest.timeline) {
+    if (isRoutine(event)) continue;
+    const at = parseTimestamp(event.timestamp);
+    if (at === null || at.getTime() < start.getTime() || at.getTime() > end.getTime()) { unplaced++; continue; }
+    const left = (((at.getTime() - start.getTime()) / span) * 100).toFixed(2);
+    ticks.push(`<span class="tick tone-${toneClass(event.tone)}" style="left:${left}%" title="${escapeHtml(`${event.title} \u00b7 ${utc(at).clock} UTC`)}"></span>`);
+  }
+  const note = unplaced === 0 ? "" : `<p class="strip-note">${unplaced} event${unplaced === 1 ? "" : "s"} fall outside the recorded window or have no usable time and are not drawn.</p>`;
+  return `<figure class="strip" aria-label="Recorded events across the session">
+    <div class="strip-plot">${ticks.join("")}<span class="strip-line"></span></div>
+    <figcaption><span>${stamp(digest.session.start)}</span>
+      <span class="strip-legend"><span class="lg tone-bad">problem</span><span class="lg tone-warn">attention</span><span class="lg tone-good">ok</span><span class="lg tone-neutral">other</span><span>Routine checkpoints are not drawn.</span></span>
+      <span class="end">${stamp(digest.session.end)}</span></figcaption>${note}</figure>`;
+}
+
+// -- Incident timeline ------------------------------------------------------
+
+type TimelineRow = { events: DigestTimelineEvent[]; routine: boolean; key: string };
+const runKey = (event: DigestTimelineEvent): string => `${event.source}|${event.detail.split(";")[0] ?? ""}`;
+
+/** Consecutive routine checkpoint saves of one run collapse into a single row. */
+function timelineRows(events: DigestTimelineEvent[]): TimelineRow[] {
+  const rows: TimelineRow[] = [];
+  for (const event of events) {
+    const routine = isRoutine(event);
+    const key = runKey(event);
+    const previous = rows[rows.length - 1];
+    if (routine && previous !== undefined && previous.routine && previous.key === key) previous.events.push(event);
+    else rows.push({ events: [event], routine, key });
+  }
+  return rows;
+}
+
+const toneWord = (tone: DigestIncident["tone"]): string => (tone === "bad" ? "Problem" : tone === "warn" ? "Attention" : "OK");
+
+function timelineItem(event: DigestTimelineEvent, routine: boolean): string {
+  const tone = toneClass(event.tone);
+  const badges = `${event.source === "real" ? "" : sourceBadge(event.source)}${tone === "neutral" ? "" : `<span class="badge ${tone}">${toneWord(event.tone)}</span>`}`;
+  return `<li class="tl-item tone-${tone}${routine ? " is-routine" : ""}"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time">${clock(event.timestamp)}</div>
+    <div class="tl-body"><h3>${text(event.title)}${badges}</h3><p>${text(event.detail)}</p></div></li>`;
+}
+
+function timelineGroup(row: TimelineRow): string {
+  const first = row.events[0];
+  if (first === undefined) return "";
+  if (row.events.length === 1) return timelineItem(first, row.routine);
+  const last = row.events[row.events.length - 1] ?? first;
+  const members = row.events.map((event) => `<li>${clock(event.timestamp)}<span>${text(event.detail)}</span></li>`).join("");
+  return `<li class="tl-item tone-neutral is-routine is-group"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time">${clock(first.timestamp)}</div>
+    <div class="tl-body"><details><summary>${text(first.title)}<span class="count">\u00d7${row.events.length}</span><span class="until">through ${clock(last.timestamp)}</span></summary><ul class="group-list">${members}</ul></details></div></li>`;
 }
 
 function timeline(events: DigestTimelineEvent[]): string {
-  if (events.length === 0) return '<p class="empty">No timeline events were reported for this session.</p>';
-  return `<ol class="timeline">${events.map((event) => `<li class="timeline-item ${toneClass(event.tone)}">
-    <div class="timeline-meta">${timestamp(event.timestamp)} ${sourceBadge(event.source)} <span class="badge ${toneClass(event.tone)}">${text(toneClass(event.tone))}</span></div>
-    <h3>${text(event.title)}</h3><p>${text(event.detail)}</p>
-  </li>`).join("")}</ol>`;
+  if (events.length === 0) return emptyState("No timeline events were reported for this session.");
+  let day = "";
+  const items = timelineRows(events).map((row) => {
+    const first = row.events[0];
+    const date = first === undefined ? null : parseTimestamp(first.timestamp);
+    let divider = "";
+    if (date !== null && utc(date).day !== day) {
+      day = utc(date).day;
+      divider = `<li class="tl-day">${day} UTC</li>`;
+    }
+    return divider + timelineGroup(row);
+  }).join("");
+  return `<ol class="timeline">${items}</ol>`;
 }
 
 function reference(label: string, number: number | null, url: string | null): string {
@@ -83,114 +260,331 @@ function reference(label: string, number: number | null, url: string | null): st
   return rendered + note;
 }
 
-function incident(item: DigestIncident): string {
-  const sections = item.sections.length === 0
-    ? '<p class="empty">No incident details were reported.</p>'
-    : item.sections.map((section) => `<div class="incident-section"><h4>${text(section.heading)}</h4>${list(section.lines, "No details were reported.")}</div>`).join("");
-  return `<article class="incident">
-    <div class="incident-header"><div><p class="eyebrow">Incident</p><h3>${text(item.id)}</h3></div>
-      <div class="badges">${sourceBadge(item.source)} <span class="badge ${toneClass(item.tone)}"><span class="sr-only">Tone: ${text(toneClass(item.tone))}. </span>${text(item.status)}</span></div></div>
-    <dl class="incident-facts">
-      <div><dt>Repository</dt><dd>${text(item.repository)}</dd></div>
-      <div><dt>Pull request</dt><dd>${reference("pull request", item.prNumber, item.prUrl)}</dd></div>
-      <div><dt>Workflow run</dt><dd>${reference("workflow run", item.workflowRunId, item.workflowUrl)}</dd></div>
-      <div><dt>Job</dt><dd>${text(item.job)}</dd></div>
-      <div><dt>Job ID</dt><dd>${text(item.jobId)}</dd></div>
-      <div><dt>Failed step</dt><dd>${text(item.failedStep)}</dd></div>
-    </dl>${sections}
-  </article>`;
+// -- Incident cards ---------------------------------------------------------
+
+const STAGES: ReadonlyArray<readonly [string, RegExp]> = [
+  ["Investigated", /^Investigation/i],
+  ["Localized", /^Localization/i],
+  ["Sonar", /^SonarQube/i],
+  ["Plan", /^Repair plan/i],
+  ["Repair attempt", /^Repair attempt/i]
+];
+
+/** Which pipeline stages have recorded evidence, and where the record ends. */
+function stages(item: DigestIncident): string {
+  const decided = item.sections.some((section) => /^Repair attempt/i.test(section.heading) &&
+    section.lines.some((line) => /^Human decision: (?!not recorded)/i.test(line)));
+  const states = [...STAGES.map(([, pattern]) => item.sections.some((section) => pattern.test(section.heading))), decided];
+  const names = [...STAGES.map(([name]) => name), "Human decision"];
+  const last = states.lastIndexOf(true);
+  const stop = last + 1 < states.length ? last + 1 : -1;
+  const steps = names.map((name, position) => {
+    const state = states[position] === true ? "done" : position === stop ? "stop" : "none";
+    return `<li class="st-${state}"><span class="st-dot" aria-hidden="true"></span><span class="st-name">${text(name)}</span><span class="sr-only"> ${state === "done" ? "recorded" : "not recorded"}</span></li>`;
+  }).join("");
+  const note = last === -1 ? "No stage evidence is recorded." : stop === -1 ? "Every stage has recorded evidence." : `Nothing is recorded after: ${names[last] ?? "unknown"}.`;
+  return `<ol class="stages" aria-label="Pipeline stages with recorded evidence">${steps}</ol><p class="stage-note">${escapeHtml(note)}</p>`;
 }
 
-const styles = `
-:root { color-scheme: dark; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0a0e17; color: #e8edf7; }
-* { box-sizing: border-box; }
-body { margin: 0; background: radial-gradient(ellipse at 82% 0%, #1b2941 0, #0a0e17 38rem); line-height: 1.55; }
-main { width: min(1120px, 100%); margin: 0 auto; padding: 48px 28px 72px; }
-h1, h2, h3, h4, p { margin: 0; }
-h1, h2, h3, h4 { line-height: 1.25; }
-h1 { font-size: clamp(2.4rem, 6vw, 4.5rem); letter-spacing: -.055em; }
-h2 { font-size: 1.35rem; letter-spacing: -.025em; }
-h3 { font-size: 1rem; }
-a { color: #a6c8ff; text-decoration-thickness: 1px; text-underline-offset: .2em; overflow-wrap: anywhere; }
-a:hover { color: #d3e4ff; }
-a:focus-visible { outline: 2px solid #a6c8ff; outline-offset: 3px; border-radius: 2px; }
-.eyebrow { color: #b7c8e6; text-transform: uppercase; letter-spacing: .14em; font-size: .72rem; font-weight: 750; }
-.hero { padding: 8px 0 34px; border-bottom: 1px solid #2c3749; }
-.hero-top { display: flex; justify-content: space-between; gap: 20px; align-items: center; margin-bottom: 36px; }
-.brand { color: #e4e9f4; font-weight: 800; font-size: .85rem; letter-spacing: .12em; text-transform: uppercase; }
-.brand::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #ff6d7e; margin-right: 10px; }
-.hero-copy { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 350px); align-items: end; gap: 28px; }
-.hero-description { margin-top: 12px; color: #b8c5d9; max-width: 48ch; font-size: 1.04rem; }
-.session-summary { border-left: 2px solid #e66c7d; padding-left: 20px; color: #d4ddea; }
-.session-summary strong { display: block; margin: 5px 0; color: #f3f6fc; font-size: 1.1rem; overflow-wrap: anywhere; }
-.session-summary p:last-child { color: #b8c5d9; overflow-wrap: anywhere; }
-.session-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin: 30px 0 0; }
-dt { color: #a9b8ce; font-size: .76rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
-dd { margin: 5px 0 0; color: #e8edf7; overflow-wrap: anywhere; }
-.section { margin-top: 42px; }
-.section-heading { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; margin-bottom: 16px; }
-.section-heading p { color: #a9b8ce; font-size: .86rem; }
-.metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px; }
-.metric, .incident, .panel { background: #141c2a; border: 1px solid #2a384d; border-radius: 12px; }
-.metric { padding: 20px; min-width: 0; }
-.metric h3 { color: #b8c5d9; font-size: .83rem; font-weight: 650; overflow-wrap: anywhere; }
-.metric-value { margin-top: 12px; color: #f3f6fc; font-size: 1.8rem; font-weight: 750; letter-spacing: -.035em; overflow-wrap: anywhere; }
-.metric-detail { margin-top: 5px; color: #aebbd0; font-size: .86rem; overflow-wrap: anywhere; }
-.panel { padding: 22px 24px; }
-.panel.attention { background: #29231d; border-color: #775638; }
-.panel.attention .detail-list li::marker { color: #f6bd73; }
-.empty, .muted { color: #b2bfd2; }
-.empty { font-size: .93rem; }
-.detail-list { margin: 0; padding-left: 1.25rem; }
-.detail-list li { padding-left: .2rem; overflow-wrap: anywhere; }
-.detail-list li + li { margin-top: 8px; }
-.detail-list li, .timeline-item p { white-space: pre-wrap; }
-.badge { display: inline-block; border: 1px solid #53627a; border-radius: 999px; padding: 3px 9px; color: #d7e1ef; background: #273448; font-size: .73rem; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
-.badge.good { color: #a7e8ca; background: #173a32; border-color: #326d59; }
-.badge.warn { color: #ffda9d; background: #47321f; border-color: #80603b; }
-.badge.bad { color: #ffc0c8; background: #492731; border-color: #86505c; }
-.badge.neutral, .badge.source-unknown { color: #d4dfef; background: #273448; border-color: #53627a; }
-.badge.source-real { color: #b7d4ff; background: #203854; border-color: #486989; }
-.badge.source-fixture { color: #dec8ff; background: #362d4d; border-color: #695983; }
-.timeline { list-style: none; padding: 0 0 0 11px; margin: 0; }
-.timeline-item { position: relative; border-left: 1px solid #43536b; padding: 0 0 26px 26px; }
-.timeline-item:last-child { padding-bottom: 0; }
-.timeline-item::before { content: ''; position: absolute; top: 5px; left: -6px; width: 11px; height: 11px; border-radius: 50%; background: #a9b8ce; box-shadow: 0 0 0 4px #0a0e17; }
-.timeline-item.good::before { background: #79d4a9; }
-.timeline-item.warn::before { background: #f6bd73; }
-.timeline-item.bad::before { background: #f28b99; }
-.timeline-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: #b8c5d9; font-size: .84rem; }
-.timeline-item h3 { margin-top: 9px; overflow-wrap: anywhere; }
-.timeline-item p { color: #b8c5d9; margin-top: 5px; overflow-wrap: anywhere; }
-.incident + .incident { margin-top: 14px; }
-.incident { padding: 24px; }
-.incident-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; }
-.incident-header h3 { margin-top: 5px; font-size: 1.25rem; overflow-wrap: anywhere; }
-.badges { display: flex; flex-wrap: wrap; gap: 7px; align-items: flex-start; }
-.incident-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin: 22px 0 0; padding: 20px 0; border-top: 1px solid #303d50; border-bottom: 1px solid #303d50; }
-.incident-section { margin-top: 20px; }
-.incident-section h4 { margin-bottom: 9px; color: #dce5f4; font-size: .9rem; overflow-wrap: anywhere; }
-.incident > .empty { margin-top: 20px; }
-.legend { color: #aebbd0; font-size: .85rem; margin-bottom: 18px; }
-footer { margin-top: 52px; padding-top: 20px; border-top: 1px solid #2c3749; color: #a9b8ce; font-size: .82rem; }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-@media (max-width: 650px) {
-  main { padding: 28px 18px 48px; }
-  .hero-top { margin-bottom: 28px; }
-  .hero-copy { grid-template-columns: 1fr; gap: 24px; }
-  .session-facts, .incident-facts { grid-template-columns: 1fr 1fr; }
-  .section { margin-top: 34px; }
-  .section-heading { display: block; }
-  .section-heading p { margin-top: 5px; }
-  .panel, .incident { padding: 18px; }
+/** The recorded outcome sentence and investigator assessment, shown above the fold. */
+function gist(item: DigestIncident): string {
+  const lines = item.sections.flatMap((section) => section.lines);
+  const prefix = "Report headline: ";
+  const headline = lines.find((line) => line.startsWith(prefix));
+  const cause = lines.find((line) => /^Root cause/i.test(line));
+  return `${headline === undefined ? "" : `<p class="gist-outcome">${text(headline.slice(prefix.length))}</p>`}${cause === undefined ? "" : `<p class="gist-cause">${text(cause)}</p>`}`;
 }
-@media (max-width: 380px) {
-  .session-facts, .incident-facts { grid-template-columns: 1fr; }
+
+function incident(item: DigestIncident, position: number, open: boolean): string {
+  const tone = toneClass(item.tone);
+  const sections = item.sections.length === 0
+    ? emptyState("No incident details were reported.")
+    : `<div class="sec-grid">${item.sections.map((section) => `<section class="sec"><h4>${text(section.heading)}</h4>${list(section.lines, "No details were reported.")}</section>`).join("")}</div>`;
+  const pr = item.prNumber === null ? "PR not reported" : `PR #${String(item.prNumber)}`;
+  return `<details class="incident tone-${tone}" id="inc-${position}"${open ? " open" : ""}>
+    <summary>
+      <div class="inc-top"><div class="inc-id"><span class="inc-pr">${escapeHtml(pr)}</span><span class="inc-repo">${text(item.repository)}</span></div>
+        <div class="badges">${sourceBadge(item.source)} <span class="badge ${tone}"><span class="sr-only">Tone: ${tone}. </span>${text(item.status)}</span></div></div>
+      <p class="inc-run">${text(item.id)}</p>
+      <div class="gist">${gist(item)}</div>
+      ${stages(item)}
+      <span class="inc-toggle"><span class="when-closed">Show evidence</span><span class="when-open">Hide evidence</span></span>
+    </summary>
+    <div class="inc-body">
+      <dl class="facts">
+        <div><dt>Repository</dt><dd>${text(item.repository)}</dd></div>
+        <div><dt>Pull request</dt><dd>${reference("pull request", item.prNumber, item.prUrl)}</dd></div>
+        <div><dt>Workflow run</dt><dd>${reference("workflow run", item.workflowRunId, item.workflowUrl)}</dd></div>
+        <div><dt>Job</dt><dd>${text(item.job)}</dd></div>
+        <div><dt>Job ID</dt><dd>${text(item.jobId)}</dd></div>
+        <div><dt>Failed step</dt><dd>${text(item.failedStep)}</dd></div>
+      </dl>${sections}
+    </div>
+  </details>`;
+}
+
+// Palette and type follow Redline's own identity: near-black surfaces, signal red,
+// and green / amber / blue for status. Fonts fall back to system faces so the file
+// stays self-contained (no remote fonts, no scripts, no external requests).
+const styles = `
+:root { color-scheme: dark; --bg: #0A0A0B; --panel: #131316; --panel2: #1B1B20; --line: #2A2A31; --line2: #3A3A44; --text: #EDEDED; --dim: #A3A3AD; --faint: #55555E; --red: #FF2D2D; --red-soft: #FF8A8A; --green: #3DDC84; --amber: #FFB020; --blue: #7DB8FF; --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+body { margin: 0; color: var(--text); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; background-color: var(--bg); background-image: radial-gradient(56rem 30rem at 8% -6%, rgba(255,45,45,.17), transparent 70%), radial-gradient(44rem 26rem at 100% 2%, rgba(125,184,255,.07), transparent 70%), linear-gradient(rgba(255,255,255,.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.02) 1px, transparent 1px); background-size: auto, auto, 48px 48px, 48px 48px; background-repeat: no-repeat, no-repeat, repeat, repeat; }
+h1, h2, h3, h4, p, dl, dd, ol, ul, figure { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+main { width: min(1180px, 100%); margin: 0 auto; padding: 44px 28px 80px; }
+a { color: var(--blue); text-underline-offset: .2em; text-decoration-thickness: 1px; overflow-wrap: anywhere; }
+a:hover { color: #bcd9ff; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+time, .mono, .chip, .tile-value, .bar-value, .inc-run, .inc-repo, .count { font-family: var(--mono); }
+.muted, .empty { color: var(--dim); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.skip { position: absolute; left: -999px; top: 8px; z-index: 30; padding: 8px 12px; border-radius: 8px; background: var(--panel2); color: var(--text); }
+.skip:focus { left: 12px; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(255,45,45,.6); } 70% { box-shadow: 0 0 0 9px rgba(255,45,45,0); } 100% { box-shadow: 0 0 0 0 rgba(255,45,45,0); } }
+
+.topbar { position: sticky; top: 0; z-index: 20; background: rgba(10,10,11,.82); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+.topbar-in { width: min(1180px, 100%); margin: 0 auto; padding: 10px 28px; display: flex; align-items: center; gap: 22px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: .8rem; letter-spacing: .18em; white-space: nowrap; }
+.live { width: 9px; height: 9px; border-radius: 50%; background: var(--red); animation: pulse 2.4s infinite; }
+.links { display: flex; gap: 2px; margin-left: auto; overflow-x: auto; scrollbar-width: none; }
+.links a { color: var(--dim); text-decoration: none; font-size: .82rem; padding: 6px 10px; border-radius: 8px; white-space: nowrap; }
+.links a:hover { color: var(--text); background: var(--panel2); }
+.links .n { margin-left: 6px; padding: 0 7px; border-radius: 99px; background: var(--red); color: #fff; font: 700 .7rem var(--mono); }
+
+.eyebrow { color: var(--red-soft); font: 700 .74rem var(--mono); letter-spacing: .2em; text-transform: uppercase; }
+.eyebrow span { color: var(--faint); }
+h1 { margin-top: 14px; font-size: clamp(3rem, 9vw, 6.4rem); font-weight: 800; letter-spacing: -.06em; line-height: .95; }
+.period { color: var(--red); }
+.verdict { margin-top: 22px; max-width: 30ch; color: #fff; font-size: clamp(1.25rem, 2.8vw, 1.9rem); font-weight: 600; letter-spacing: -.02em; line-height: 1.3; }
+.lede { margin-top: 10px; max-width: 60ch; color: var(--dim); }
+.session { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin-top: 30px; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.session > div { min-width: 0; padding: 14px 18px; background: var(--panel); }
+dt { color: var(--dim); font: 600 .68rem var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+dd { margin-top: 6px; overflow-wrap: anywhere; }
+.sess-status { display: block; font-size: .98rem; }
+.sess-note { display: block; margin-top: 4px; color: var(--dim); font-size: .76rem; line-height: 1.4; }
+.ts-utc { display: block; font-size: .88rem; }
+.ts-ist { display: block; margin-top: 2px; color: var(--dim); font-size: .74rem; }
+
+.strip { margin-top: 18px; padding: 18px 20px 14px; background: linear-gradient(180deg, var(--panel), #101013); border: 1px solid var(--line); border-radius: 14px; }
+.strip-plot { position: relative; height: 84px; }
+.strip-line { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, var(--red), rgba(255,45,45,.25) 70%, var(--red)); }
+.tick { position: absolute; bottom: 0; width: 2px; height: 16px; margin-left: -1px; border-radius: 2px 2px 0 0; background: #6a6a74; }
+.tick::before { content: ''; position: absolute; inset: -4px -7px 0; }
+.tick.tone-good { height: 28px; background: var(--green); }
+.tick.tone-warn { height: 44px; background: var(--amber); }
+.tick.tone-bad { height: 78px; background: var(--red); box-shadow: 0 0 12px rgba(255,45,45,.8); }
+.strip figcaption { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-top: 10px; font-size: .8rem; }
+.strip .end { text-align: right; }
+.strip-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; align-self: center; color: var(--dim); font-size: .72rem; }
+.lg::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; background: #6a6a74; }
+.lg.tone-bad::before { background: var(--red); }
+.lg.tone-warn::before { background: var(--amber); }
+.lg.tone-good::before { background: var(--green); }
+.strip-note { margin-top: 8px; color: var(--dim); font-size: .76rem; }
+
+.section { margin-top: 56px; }
+.section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 14px; margin-bottom: 18px; }
+h2 { display: flex; align-items: center; gap: 12px; font-size: 1.4rem; letter-spacing: -.03em; }
+h2::before { content: ''; width: 4px; height: 1.1em; border-radius: 2px; background: var(--red); box-shadow: 0 0 10px rgba(255,45,45,.6); }
+.section-head p { color: var(--dim); font-size: .85rem; }
+.panel { padding: 20px 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.tile { position: relative; padding: 18px 18px 16px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.tile::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 2px; background: var(--c); }
+.tile h3 { color: var(--dim); font-size: .78rem; font-weight: 600; }
+.tile-value { margin-top: 10px; color: var(--c); font-size: 2.4rem; font-weight: 700; letter-spacing: -.04em; line-height: 1; }
+.tile.is-zero::before { opacity: .35; }
+.tile.is-zero .tile-value { color: var(--dim); }
+.a-red { --c: var(--red); } .a-amber { --c: var(--amber); } .a-green { --c: var(--green); } .a-blue { --c: var(--blue); } .a-dim { --c: #9A9AA6; }
+.rules { margin-top: 14px; color: var(--dim); font-size: .85rem; }
+summary { cursor: pointer; }
+.rules dl { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 8px 18px; margin-top: 10px; padding: 16px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.rules dt { color: var(--text); font: 600 .82rem var(--sans); letter-spacing: 0; text-transform: none; }
+.rules dd { margin: 0; }
+
+.attn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.attn { padding: 16px 18px; background: linear-gradient(180deg, rgba(255,176,32,.09), rgba(255,176,32,.03)); border: 1px solid rgba(255,176,32,.35); border-radius: 14px; }
+.attn.tone-bad { background: linear-gradient(180deg, rgba(255,45,45,.14), rgba(255,45,45,.04)); border-color: rgba(255,45,45,.5); }
+.attn header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.chip { display: inline-block; padding: 3px 9px; font-size: .74rem; color: var(--text); text-decoration: none; background: rgba(255,255,255,.07); border: 1px solid var(--line2); border-radius: 8px; overflow-wrap: anywhere; }
+a.chip:hover { color: #fff; border-color: var(--blue); }
+.lines { display: grid; gap: 8px; }
+.lines li { position: relative; padding-left: 16px; color: #D7D7DD; font-size: .92rem; overflow-wrap: anywhere; }
+.lines li::before { content: ''; position: absolute; left: 0; top: .62em; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.lines li.flag { color: #FFE2AD; }
+.lines li.flag::before, .attn .lines li::before { background: var(--amber); }
+.attn.tone-bad .lines li::before { background: var(--red); }
+.lines li.note { color: var(--dim); font-style: italic; }
+.lines li.code { padding: 8px 10px 8px 14px; color: #CFD8E6; font: .8rem/1.5 var(--mono); background: #0C0C0E; border: 1px solid var(--line); border-radius: 8px; }
+.lines li.code::before { display: none; }
+
+.bars { display: grid; gap: 10px; padding: 18px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.bar-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.5fr) 3.2rem; align-items: center; gap: 18px; }
+.bar-row + .bar-row { padding-top: 10px; border-top: 1px solid #1F1F25; }
+.bar-label { display: block; font-size: .92rem; font-weight: 600; }
+.bar-note { display: block; color: var(--dim); font-size: .78rem; line-height: 1.4; }
+.bar-track { height: 12px; overflow: hidden; background: #1F1F25; border: 1px solid var(--line); border-radius: 99px; }
+.bar-fill { display: block; height: 100%; border-radius: 99px; background: var(--c); box-shadow: 0 0 14px -2px var(--c); }
+.bar-value { color: var(--c); font-size: 1.2rem; font-weight: 700; text-align: right; }
+.bar-row.is-zero .bar-label, .bar-row.is-zero .bar-value { color: var(--dim); }
+
+.boundary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.guard { padding: 16px 18px; background: var(--panel); border: 1px solid var(--line); border-top: 2px solid var(--red); border-radius: 14px; }
+.guard-n { color: var(--red); font: 700 .72rem var(--mono); letter-spacing: .14em; }
+.guard h3 { margin-top: 6px; font-size: .95rem; }
+.guard p { margin-top: 6px; color: var(--dim); font-size: .84rem; line-height: 1.5; }
+.callout { margin-top: 12px; padding: 12px 16px; color: var(--dim); font-size: .85rem; background: rgba(125,184,255,.05); border-left: 2px solid var(--blue); border-radius: 0 10px 10px 0; }
+
+.badge { display: inline-block; padding: 2px 9px; color: #D4D4DC; font: 600 .7rem/1.4 var(--sans); background: var(--panel2); border: 1px solid var(--line2); border-radius: 99px; overflow-wrap: anywhere; }
+.badge.good { color: #8CF0B8; background: rgba(61,220,132,.1); border-color: rgba(61,220,132,.4); }
+.badge.warn { color: #FFD28A; background: rgba(255,176,32,.1); border-color: rgba(255,176,32,.45); }
+.badge.bad { color: #FF9B9B; background: rgba(255,45,45,.12); border-color: rgba(255,45,45,.5); }
+.badge.source-real { color: #A9D0FF; background: rgba(125,184,255,.1); border-color: rgba(125,184,255,.4); }
+.badge.source-fixture { color: #E0C8FF; background: rgba(170,120,255,.12); border-color: rgba(170,120,255,.45); }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+
+.timeline { padding: 8px 22px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.tl-day { margin: 18px 0 8px; display: flex; align-items: center; gap: 12px; color: var(--dim); font: 700 .72rem var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+.tl-day::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.tl-item { position: relative; display: grid; grid-template-columns: 118px 1fr; gap: 6px 18px; margin-left: 6px; padding: 10px 0 10px 24px; border-left: 1px solid var(--line2); }
+.tl-node { position: absolute; left: -6px; top: 17px; width: 11px; height: 11px; border-radius: 50%; background: #70707A; box-shadow: 0 0 0 4px var(--panel); }
+.tl-item.tone-good .tl-node { background: var(--green); }
+.tl-item.tone-warn .tl-node { background: var(--amber); }
+.tl-item.tone-bad .tl-node { background: var(--red); box-shadow: 0 0 0 4px var(--panel), 0 0 12px rgba(255,45,45,.8); }
+.tl-item.is-routine { padding-top: 4px; padding-bottom: 4px; }
+.tl-item.is-routine .tl-node { left: -4px; top: 12px; width: 7px; height: 7px; background: var(--faint); }
+.tl-time { font-size: .78rem; }
+.tl-body h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: .95rem; }
+.tl-body p { color: var(--dim); font-size: .86rem; overflow-wrap: anywhere; }
+.is-group summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--dim); font-size: .88rem; list-style: none; }
+.is-group summary::-webkit-details-marker { display: none; }
+.is-group summary::before { content: ''; width: 6px; height: 6px; border-right: 2px solid var(--dim); border-bottom: 2px solid var(--dim); transform: rotate(-45deg); transition: transform .15s; }
+.is-group details[open] summary::before { transform: rotate(45deg); }
+.count { padding: 0 8px; color: var(--text); font-size: .74rem; background: var(--panel2); border: 1px solid var(--line2); border-radius: 99px; }
+.until { font-size: .78rem; }
+.until .ts-ist, .until .ts-utc { display: inline; }
+.group-list { display: grid; gap: 6px; margin-top: 8px; }
+.group-list li { display: grid; grid-template-columns: 118px 1fr; gap: 16px; color: var(--dim); font-size: .8rem; }
+
+.incident { margin-top: 14px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--line2); border-radius: 14px; }
+.incident.tone-bad { border-left-color: var(--red); }
+.incident.tone-warn { border-left-color: var(--amber); }
+.incident.tone-good { border-left-color: var(--green); }
+.incident summary { display: block; padding: 20px 22px; list-style: none; }
+.incident summary::-webkit-details-marker { display: none; }
+.incident summary:hover { background: rgba(255,255,255,.015); }
+.inc-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.inc-id { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.inc-pr { font-size: 1.35rem; font-weight: 800; letter-spacing: -.03em; }
+.inc-repo { color: var(--dim); font-size: .82rem; }
+.inc-run { margin-top: 4px; color: var(--dim); font-size: .74rem; overflow-wrap: anywhere; }
+.gist { display: grid; gap: 6px; max-width: 92ch; margin-top: 12px; }
+.gist-outcome { font-weight: 600; }
+.gist-cause { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; color: var(--dim); font-size: .88rem; overflow-wrap: anywhere; }
+.incident[open] .gist-cause { display: block; }
+.stages { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin-top: 18px; }
+.stages li { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-right: 8px; color: var(--dim); font-size: .74rem; }
+.stages li::before { content: ''; position: absolute; left: 14px; right: 0; top: 6px; height: 2px; background: var(--line2); }
+.stages li:last-child::before { display: none; }
+.stages li.st-done:has(+ .st-done)::before { background: var(--green); }
+.st-dot { position: relative; z-index: 1; width: 14px; height: 14px; background: var(--bg); border: 2px solid var(--faint); border-radius: 50%; }
+.st-done .st-dot { background: var(--green); border-color: var(--green); box-shadow: 0 0 10px rgba(61,220,132,.5); }
+.st-stop .st-dot { border-color: var(--red); animation: pulse 2.4s infinite; }
+.st-done .st-name { color: var(--text); }
+.st-stop .st-name { color: #FF9B9B; font-weight: 700; }
+.stage-note { margin-top: 10px; color: var(--dim); font-size: .78rem; }
+.inc-toggle { display: block; margin-top: 12px; color: var(--blue); font-size: .78rem; }
+.when-open, .incident[open] .when-closed { display: none; }
+.incident[open] .when-open { display: inline; }
+.inc-body { padding: 0 22px 22px; border-top: 1px solid var(--line); }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 20px; padding: 18px 0; }
+.sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 14px; }
+.sec { min-width: 0; padding: 16px 18px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
+.sec h4 { margin-bottom: 10px; color: var(--red-soft); font: 700 .72rem var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+.legend { margin-bottom: 4px; color: var(--dim); font-size: .85rem; }
+.notes .lines li::before { background: var(--blue); }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 64px; padding-top: 22px; color: var(--dim); font-size: .8rem; border-top: 1px solid var(--line); }
+
+@media (max-width: 900px) {
+  .tiles, .boundary, .session { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stages { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 14px; }
+  .stages li:nth-child(3)::before { display: none; }
+}
+@media (max-width: 600px) {
+  main { padding: 28px 16px 56px; }
+  .topbar-in { padding: 10px 16px; gap: 12px; }
+  .tiles { gap: 8px; }
+  .tile-value { font-size: 1.9rem; }
+  .bar-row { grid-template-columns: minmax(0, 1fr) 3rem; gap: 6px 12px; }
+  .bar-track { grid-column: 1 / -1; grid-row: 2; }
+  .bar-value { grid-column: 2; grid-row: 1; }
+  .boundary, .facts, .rules dl { grid-template-columns: 1fr; }
+  .tl-item { grid-template-columns: 1fr; padding-left: 18px; }
+  .group-list li { grid-template-columns: 1fr; gap: 2px; }
+  .strip figcaption { flex-direction: column; }
+  .strip .end { text-align: left; }
+  .panel, .incident summary { padding: 16px; }
+  .inc-body { padding: 0 16px 18px; }
+}
+@media print {
+  .topbar, .skip { display: none; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .section, .incident, .attn, .tile, .guard { break-inside: avoid; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  html { scroll-behavior: auto; }
 }
 `;
 
+/** The headline sentence, derived only from the incidents actually recorded. */
+function verdict(digest: NightDigest): string {
+  const total = digest.incidents.length;
+  if (total === 0) return "No incidents were recorded in the evidence provided.";
+  const flagged = digest.incidents.filter((item) => item.tone !== "good").length;
+  const noun = total === 1 ? "incident" : "incidents";
+  if (flagged === 0) return `${total} ${noun} recorded. None is flagged for human attention.`;
+  return `${total} ${noun} recorded. ${flagged} ${flagged === 1 ? "needs" : "need"} a human.`;
+}
+
+function navigation(digest: NightDigest): string {
+  const links: ReadonlyArray<readonly [string, string]> = [
+    ["glance", "Overview"], ["attention", "Attention"], ["outcomes", "Outcomes"], ["timeline", "Timeline"],
+    ["incidents", "Incidents"], ["recovery", "Recovery"], ["notes", "Notes"]
+  ];
+  return links.map(([id, label]) => `<a href="#${id}">${label}${id === "attention" && digest.attention.length > 0 ? `<span class="n">${digest.attention.length}</span>` : ""}</a>`).join("");
+}
+
+function section(id: string, title: string, aside: string, body: string): string {
+  return `<section class="section" id="${id}" aria-labelledby="${id}-heading">
+    <div class="section-head"><h2 id="${id}-heading">${escapeHtml(title)}</h2><p>${escapeHtml(aside)}</p></div>
+    ${body}
+  </section>`;
+}
+
+/** Standing Redline policy (README safety boundary). These are guarantees of the product, not measurements of this session. */
+function boundary(): string {
+  const guards: ReadonlyArray<readonly [string, string]> = [
+    ["A plan is not a repair", "A verified plan is a dry run. Nothing is repaired until a human authorizes it and a worker runs."],
+    ["Humans decide", "Approval records a decision only. Redline does not commit, push, open pull requests or merge."],
+    ["Protected paths stay off-limits", "Authentication, secrets, environment, migrations, CI, lockfiles, dependencies and infrastructure are denied or escalated."],
+    ["Uncertainty escalates", "High-risk or unclear cases stop at a person instead of guessing."]
+  ];
+  return `<div class="section-head" style="margin-top:34px"><h2 id="boundary-heading">Where Redline stops</h2><p>Standing product policy, not a measurement of this session</p></div>
+    <div class="boundary">${guards.map(([title, body], position) => `<article class="guard"><span class="guard-n">0${position + 1}</span><h3>${escapeHtml(title)}</h3><p>${escapeHtml(body)}</p></article>`).join("")}</div>`;
+}
+
 /** Render the sanitized digest as a standalone, inert HTML document. */
 export function renderNightDigest(digest: NightDigest): string {
+  const open = digest.incidents.length <= 2;
+  const incidents = digest.incidents.length === 0
+    ? emptyState("No incidents were reported for this session.")
+    : digest.incidents.map((item, position) => incident(item, position, open || item.tone === "bad")).join("");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -201,50 +595,34 @@ export function renderNightDigest(digest: NightDigest): string {
   <title>Night Digest | Redline</title>
   <style>${styles}</style>
 </head>
-<body><main>
+<body>
+  <a class="skip" href="#attention">Skip to what needs attention</a>
+  <nav class="topbar" aria-label="Report sections"><div class="topbar-in">
+    <span class="brand"><span class="live" aria-hidden="true"></span>REDLINE</span>
+    <div class="links">${navigation(digest)}</div>
+  </div></nav>
+  <main>
   <header class="hero">
-    <div class="hero-top"><span class="brand">Redline</span><span class="eyebrow">Session report</span></div>
-    <div class="hero-copy">
-      <div><p class="eyebrow">The overnight briefing</p><h1>Night Digest<span aria-hidden="true">.</span></h1>
-        <p class="hero-description">A clear view of the session, its incidents, and what needs your attention.</p></div>
-      <div class="session-summary"><p class="eyebrow">Session status</p><strong>${text(digest.session.status)}</strong><p>${text(digest.session.note)}</p></div>
-    </div>
-    <dl class="session-facts">
-      <div><dt>Started</dt><dd>${timestamp(digest.session.start)}</dd></div>
-      <div><dt>Ended</dt><dd>${timestamp(digest.session.end)}</dd></div>
+    <p class="eyebrow">Night Shift <span>/</span> Session report</p>
+    <h1>Night Digest<span class="period" aria-hidden="true">.</span></h1>
+    <p class="verdict">${escapeHtml(verdict(digest))}</p>
+    <p class="lede">A read-only briefing assembled from the night's recorded watcher, run and proposal evidence.</p>
+    <dl class="session">
+      <div><dt>Session</dt><dd><strong class="sess-status">${text(digest.session.status)}</strong><span class="sess-note">${text(digest.session.note)}</span></dd></div>
+      <div><dt>Started</dt><dd>${stamp(digest.session.start)}</dd></div>
+      <div><dt>Ended</dt><dd>${stamp(digest.session.end)}</dd></div>
       <div><dt>Duration</dt><dd>${text(digest.session.duration)}</dd></div>
     </dl>
+    ${nightStrip(digest)}
   </header>
-  <section class="section" aria-labelledby="attention-heading">
-    <div class="section-heading"><h2 id="attention-heading">Human attention</h2><p>Items to review</p></div>
-    <div class="panel attention">${list(digest.attention, "No items requiring human attention were reported.")}</div>
-  </section>
-  <section class="section" aria-labelledby="metrics-heading">
-    <div class="section-heading"><h2 id="metrics-heading">Night at a glance</h2><p>The session at a glance</p></div>
-    ${metrics(digest.metrics, "No session metrics were reported.")}
-  </section>
-  <section class="section" aria-labelledby="outcomes-heading">
-    <div class="section-heading"><h2 id="outcomes-heading">Outcome breakdown</h2><p>Reported results</p></div>
-    ${metrics(digest.outcomes, "No outcome breakdown was reported.")}
-  </section>
-  <section class="section" aria-labelledby="timeline-heading">
-    <div class="section-heading"><h2 id="timeline-heading">Incident timeline</h2><p>Recognized times shown in UTC</p></div>
-    ${timeline(digest.timeline)}
-  </section>
-  <section class="section" aria-labelledby="incidents-heading">
-    <div class="section-heading"><h2 id="incidents-heading">Incident details</h2><p>Evidence and context</p></div>
-    <p class="legend">GitHub API recorded: source metadata identifies GitHub &middot; Fixture: simulated data &middot; Unknown: provenance not established. Source labels are based on recorded evidence.</p>
-    ${digest.incidents.length === 0 ? '<p class="empty">No incidents were reported for this session.</p>' : digest.incidents.map(incident).join("")}
-  </section>
-  <section class="section" aria-labelledby="recovery-heading">
-    <div class="section-heading"><h2 id="recovery-heading">Recovery</h2><p>Reported recovery activity</p></div>
-    <div class="panel">${list(digest.recovery, "No recovery activity was reported.")}</div>
-  </section>
-  <section class="section" aria-labelledby="warnings-heading">
-    <div class="section-heading"><h2 id="warnings-heading">Warnings</h2><p>Gaps and caveats</p></div>
-    <div class="panel">${list(digest.warnings, "No warnings were reported.")}</div>
-  </section>
-  <footer>Redline &middot; Night Digest &middot; Recognized timestamps are shown in UTC.</footer>
+  ${section("glance", "Night at a glance", "Recorded counts for the session", tiles(digest.metrics))}
+  ${section("attention", "Human attention", "What a person needs to review next", attention(digest.attention, digest.incidents))}
+  ${section("outcomes", "Outcome breakdown", "Each stage counted on its own; a plan is never a repair", outcomes(digest.outcomes) + boundary())}
+  ${section("timeline", "Incident timeline", "Recognized times in UTC, with IST for convenience", timeline(digest.timeline))}
+  ${section("incidents", "PR investigation details", "Evidence and context per incident", `<p class="legend">GitHub API recorded: source metadata identifies GitHub &middot; Fixture: simulated data &middot; Unknown: provenance not established. Source labels are based on recorded evidence. The stage tracker shows which stages have recorded evidence; it does not infer anything that was not recorded.</p>${incidents}`)}
+  ${section("recovery", "Recovery and reliability", "Reported recovery activity", `<div class="panel">${list(digest.recovery, "No recovery activity was reported.")}</div><p class="callout">Recorded checkpoints and resumptions describe what happened in these runs. A recovery test or fixture does not prove unattended production reliability.</p>`)}
+  ${section("notes", "Notes and caveats", "Gaps in the source data", `<div class="panel notes">${list(digest.warnings, "No warnings were reported.")}</div>`)}
+  <footer><span>Redline &middot; Night Digest &middot; Recognized timestamps are shown in UTC, with IST as a convenience.</span><span>Review before sharing publicly.</span></footer>
 </main></body>
 </html>`;
 }

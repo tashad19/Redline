@@ -10,7 +10,7 @@ import { planRepair, verifyPlan } from "../src/engine/stages.ts";
 import { notConfigured } from "../src/sonar/intel.ts";
 import { fingerprintRepository, functionsFromDiff, isToolArtifact, runDirectRepair, type CheckSpec, type DirectRepairOptions, type RepairProposal } from "../src/repair/direct-run.ts";
 import { runRepairCommand } from "../src/repair/cli.ts";
-import { authorizeVerifiedRepairHandoff, createVerifiedRepairHandoff, persistVerifiedRepairHandoff, repairHandoffPath } from "../src/repair/handoff.ts";
+import { authorizeVerifiedRepairHandoff, createVerifiedRepairHandoff, persistVerifiedRepairHandoff, readVerifiedRepairHandoff, repairHandoffPath } from "../src/repair/handoff.ts";
 import { latestProposalPath, readDecision, recordDecision, ReviewError, startReviewServer, writeProposalArtifacts } from "../src/repair/review.ts";
 import { renderProposalHtml } from "../src/repair/proposal-report.ts";
 import { investigationOf, sampleFailure } from "./investigator-helpers.ts";
@@ -184,6 +184,7 @@ describe("direct repair run", () => {
     const startup = consoleLog.mock.calls.map((call) => String(call.arguments[0])).find((line) => line.startsWith("[repair] starting repair"));
     assert.ok(startup);
     assert.ok(!startup.includes(f.runId));
+    assert.ok(!startup.includes(readVerifiedRepairHandoff(repairHandoffPath(f.runDir)).planDigest.slice(0, 12)));
     assert.match(startup, /verified plan/);
   });
 
