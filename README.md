@@ -29,7 +29,7 @@ npm run test:coverage # writes coverage/lcov.info for SonarQube
 ```
 
 Run `npm run dev` to watch and rebuild TypeScript during development.
-The SonarQube workflow runs the coverage command on Node.js 24 and Windows before scanning, so the Windows-only tests contribute to coverage. The optional installed-Tirion integration is disabled in CI.
+The SonarQube workflow runs the coverage command on Node.js 24 and Windows before scanning, so the Windows-only tests contribute to coverage. It uses a dedicated runner temp directory to avoid Windows short-path aliases. The optional installed-Tirion integration is disabled in CI.
 
 On Windows PowerShell, if `npm` is blocked by the execution policy, use `npm.cmd` instead.
 

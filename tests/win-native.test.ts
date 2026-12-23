@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -225,6 +226,7 @@ describe("native helper: handle-based replacement (real NTFS)", { skip: !windows
         n++;
       }
       process.stdout.write('done '+n);`], { stdio: ["ignore", "pipe", "ignore"] });
+    const stopped = once(swapper, "close");
     let applied = 0;
     try {
       for (let i = 0; i < 12; i += 1) {
@@ -237,19 +239,18 @@ describe("native helper: handle-based replacement (real NTFS)", { skip: !windows
       }
     } finally {
       swapper.kill();
+      await stopped;
     }
     assert.equal(readFileSync(join(decoyDir, "eta.ts"), "utf8"), SOURCE, "the file behind the junction must never be written");
-    renameSyncSafe(r.at("src_hold"), r.at("src"));
+    if (existsSync(r.at("src_hold"))) {
+      if (existsSync(r.at("src"))) {
+        assert.ok(lstatSync(r.at("src")).isSymbolicLink());
+        rmSync(r.at("src"));
+      }
+      renameSync(r.at("src_hold"), r.at("src"));
+    }
     const final = readFileSync(r.at("src/eta.ts"), "utf8");
     assert.match(final, /^export const eta = \d+;\n$/, "the real file is never left torn");
     assert.ok(applied >= 0);
   });
 });
-
-function renameSyncSafe(from: string, to: string): void {
-  try {
-    if (existsSync(from) && !existsSync(to)) renameSync(from, to);
-  } catch {
-    // The swapper may already have restored it.
-  }
-}
