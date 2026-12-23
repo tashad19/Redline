@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Night Digest | Redline</title>
+  <style>
+:root { color-scheme: dark; --bg: #0A0A0B; --panel: #131316; --panel2: #1B1B20; --line: #2A2A31; --line2: #3A3A44; --text: #EDEDED; --dim: #A3A3AD; --faint: #55555E; --red: #FF2D2D; --red-soft: #FF8A8A; --green: #3DDC84; --amber: #FFB020; --blue: #7DB8FF; --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+body { margin: 0; color: var(--text); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; background-color: var(--bg); background-image: radial-gradient(56rem 30rem at 8% -6%, rgba(255,45,45,.17), transparent 70%), radial-gradient(44rem 26rem at 100% 2%, rgba(125,184,255,.07), transparent 70%), linear-gradient(rgba(255,255,255,.02) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.02) 1px, transparent 1px); background-size: auto, auto, 48px 48px, 48px 48px; background-repeat: no-repeat, no-repeat, repeat, repeat; }
+h1, h2, h3, h4, p, dl, dd, ol, ul, figure { margin: 0; }
+ol, ul { padding: 0; list-style: none; }
+main { width: min(1180px, 100%); margin: 0 auto; padding: 44px 28px 80px; }
+a { color: var(--blue); text-underline-offset: .2em; text-decoration-thickness: 1px; overflow-wrap: anywhere; }
+a:hover { color: #bcd9ff; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+time, .mono, .chip, .tile-value, .bar-value, .inc-run, .inc-repo, .count { font-family: var(--mono); }
+.muted, .empty { color: var(--dim); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.skip { position: absolute; left: -999px; top: 8px; z-index: 30; padding: 8px 12px; border-radius: 8px; background: var(--panel2); color: var(--text); }
+.skip:focus { left: 12px; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(255,45,45,.6); } 70% { box-shadow: 0 0 0 9px rgba(255,45,45,0); } 100% { box-shadow: 0 0 0 0 rgba(255,45,45,0); } }
+
+.topbar { position: sticky; top: 0; z-index: 20; background: rgba(10,10,11,.82); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+.topbar-in { width: min(1180px, 100%); margin: 0 auto; padding: 10px 28px; display: flex; align-items: center; gap: 22px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: .8rem; letter-spacing: .18em; white-space: nowrap; }
+.live { width: 9px; height: 9px; border-radius: 50%; background: var(--red); animation: pulse 2.4s infinite; }
+.links { display: flex; gap: 2px; margin-left: auto; overflow-x: auto; scrollbar-width: none; }
+.links a { color: var(--dim); text-decoration: none; font-size: .82rem; padding: 6px 10px; border-radius: 8px; white-space: nowrap; }
+.links a:hover { color: var(--text); background: var(--panel2); }
+.links .n { margin-left: 6px; padding: 0 7px; border-radius: 99px; background: var(--red); color: #fff; font: 700 .7rem var(--mono); }
+
+.eyebrow { color: var(--red-soft); font: 700 .74rem var(--mono); letter-spacing: .2em; text-transform: uppercase; }
+.eyebrow span { color: var(--faint); }
+h1 { margin-top: 14px; font-size: clamp(3rem, 9vw, 6.4rem); font-weight: 800; letter-spacing: -.06em; line-height: .95; }
+.period { color: var(--red); }
+.verdict { margin-top: 22px; max-width: 30ch; color: #fff; font-size: clamp(1.25rem, 2.8vw, 1.9rem); font-weight: 600; letter-spacing: -.02em; line-height: 1.3; }
+.lede { margin-top: 10px; max-width: 60ch; color: var(--dim); }
+.session { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin-top: 30px; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.session > div { min-width: 0; padding: 14px 18px; background: var(--panel); }
+dt { color: var(--dim); font: 600 .68rem var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+dd { margin-top: 6px; overflow-wrap: anywhere; }
+.sess-status { display: block; font-size: .98rem; }
+.sess-note { display: block; margin-top: 4px; color: var(--dim); font-size: .76rem; line-height: 1.4; }
+.ts-utc { display: block; font-size: .88rem; }
+.ts-ist { display: block; margin-top: 2px; color: var(--dim); font-size: .74rem; }
+
+.strip { margin-top: 18px; padding: 18px 20px 14px; background: linear-gradient(180deg, var(--panel), #101013); border: 1px solid var(--line); border-radius: 14px; }
+.strip-plot { position: relative; height: 84px; }
+.strip-line { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, var(--red), rgba(255,45,45,.25) 70%, var(--red)); }
+.tick { position: absolute; bottom: 0; width: 2px; height: 16px; margin-left: -1px; border-radius: 2px 2px 0 0; background: #6a6a74; }
+.tick::before { content: ''; position: absolute; inset: -4px -7px 0; }
+.tick.tone-good { height: 28px; background: var(--green); }
+.tick.tone-warn { height: 44px; background: var(--amber); }
+.tick.tone-bad { height: 78px; background: var(--red); box-shadow: 0 0 12px rgba(255,45,45,.8); }
+.strip figcaption { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-top: 10px; font-size: .8rem; }
+.strip .end { text-align: right; }
+.strip-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; align-self: center; color: var(--dim); font-size: .72rem; }
+.lg::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; background: #6a6a74; }
+.lg.tone-bad::before { background: var(--red); }
+.lg.tone-warn::before { background: var(--amber); }
+.lg.tone-good::before { background: var(--green); }
+.strip-note { margin-top: 8px; color: var(--dim); font-size: .76rem; }
+
+.section { margin-top: 56px; }
+.section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 14px; margin-bottom: 18px; }
+h2 { display: flex; align-items: center; gap: 12px; font-size: 1.4rem; letter-spacing: -.03em; }
+h2::before { content: ''; width: 4px; height: 1.1em; border-radius: 2px; background: var(--red); box-shadow: 0 0 10px rgba(255,45,45,.6); }
+.section-head p { color: var(--dim); font-size: .85rem; }
+.panel { padding: 20px 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.tile { position: relative; padding: 18px 18px 16px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.tile::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 2px; background: var(--c); }
+.tile h3 { color: var(--dim); font-size: .78rem; font-weight: 600; }
+.tile-value { margin-top: 10px; color: var(--c); font-size: 2.4rem; font-weight: 700; letter-spacing: -.04em; line-height: 1; }
+.tile.is-zero::before { opacity: .35; }
+.tile.is-zero .tile-value { color: var(--dim); }
+.a-red { --c: var(--red); } .a-amber { --c: var(--amber); } .a-green { --c: var(--green); } .a-blue { --c: var(--blue); } .a-dim { --c: #9A9AA6; }
+.rules { margin-top: 14px; color: var(--dim); font-size: .85rem; }
+summary { cursor: pointer; }
+.rules dl { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 8px 18px; margin-top: 10px; padding: 16px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.rules dt { color: var(--text); font: 600 .82rem var(--sans); letter-spacing: 0; text-transform: none; }
+.rules dd { margin: 0; }
+
+.attn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.attn { padding: 16px 18px; background: linear-gradient(180deg, rgba(255,176,32,.09), rgba(255,176,32,.03)); border: 1px solid rgba(255,176,32,.35); border-radius: 14px; }
+.attn.tone-bad { background: linear-gradient(180deg, rgba(255,45,45,.14), rgba(255,45,45,.04)); border-color: rgba(255,45,45,.5); }
+.attn header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.chip { display: inline-block; padding: 3px 9px; font-size: .74rem; color: var(--text); text-decoration: none; background: rgba(255,255,255,.07); border: 1px solid var(--line2); border-radius: 8px; overflow-wrap: anywhere; }
+a.chip:hover { color: #fff; border-color: var(--blue); }
+.lines { display: grid; gap: 8px; }
+.lines li { position: relative; padding-left: 16px; color: #D7D7DD; font-size: .92rem; overflow-wrap: anywhere; }
+.lines li::before { content: ''; position: absolute; left: 0; top: .62em; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.lines li.flag { color: #FFE2AD; }
+.lines li.flag::before, .attn .lines li::before { background: var(--amber); }
+.attn.tone-bad .lines li::before { background: var(--red); }
+.lines li.note { color: var(--dim); font-style: italic; }
+.lines li.code { padding: 8px 10px 8px 14px; color: #CFD8E6; font: .8rem/1.5 var(--mono); background: #0C0C0E; border: 1px solid var(--line); border-radius: 8px; }
+.lines li.code::before { display: none; }
+
+.bars { display: grid; gap: 10px; padding: 18px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.bar-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.5fr) 3.2rem; align-items: center; gap: 18px; }
+.bar-row + .bar-row { padding-top: 10px; border-top: 1px solid #1F1F25; }
+.bar-label { display: block; font-size: .92rem; font-weight: 600; }
+.bar-note { display: block; color: var(--dim); font-size: .78rem; line-height: 1.4; }
+.bar-track { height: 12px; overflow: hidden; background: #1F1F25; border: 1px solid var(--line); border-radius: 99px; }
+.bar-fill { display: block; height: 100%; border-radius: 99px; background: var(--c); box-shadow: 0 0 14px -2px var(--c); }
+.bar-value { color: var(--c); font-size: 1.2rem; font-weight: 700; text-align: right; }
+.bar-row.is-zero .bar-label, .bar-row.is-zero .bar-value { color: var(--dim); }
+
+.boundary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.guard { padding: 16px 18px; background: var(--panel); border: 1px solid var(--line); border-top: 2px solid var(--red); border-radius: 14px; }
+.guard-n { color: var(--red); font: 700 .72rem var(--mono); letter-spacing: .14em; }
+.guard h3 { margin-top: 6px; font-size: .95rem; }
+.guard p { margin-top: 6px; color: var(--dim); font-size: .84rem; line-height: 1.5; }
+.callout { margin-top: 12px; padding: 12px 16px; color: var(--dim); font-size: .85rem; background: rgba(125,184,255,.05); border-left: 2px solid var(--blue); border-radius: 0 10px 10px 0; }
+
+.badge { display: inline-block; padding: 2px 9px; color: #D4D4DC; font: 600 .7rem/1.4 var(--sans); background: var(--panel2); border: 1px solid var(--line2); border-radius: 99px; overflow-wrap: anywhere; }
+.badge.good { color: #8CF0B8; background: rgba(61,220,132,.1); border-color: rgba(61,220,132,.4); }
+.badge.warn { color: #FFD28A; background: rgba(255,176,32,.1); border-color: rgba(255,176,32,.45); }
+.badge.bad { color: #FF9B9B; background: rgba(255,45,45,.12); border-color: rgba(255,45,45,.5); }
+.badge.source-real { color: #A9D0FF; background: rgba(125,184,255,.1); border-color: rgba(125,184,255,.4); }
+.badge.source-fixture { color: #E0C8FF; background: rgba(170,120,255,.12); border-color: rgba(170,120,255,.45); }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+
+.timeline { padding: 8px 22px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.tl-day { margin: 18px 0 8px; display: flex; align-items: center; gap: 12px; color: var(--dim); font: 700 .72rem var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+.tl-day::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.tl-item { position: relative; display: grid; grid-template-columns: 118px 1fr; gap: 6px 18px; margin-left: 6px; padding: 10px 0 10px 24px; border-left: 1px solid var(--line2); }
+.tl-node { position: absolute; left: -6px; top: 17px; width: 11px; height: 11px; border-radius: 50%; background: #70707A; box-shadow: 0 0 0 4px var(--panel); }
+.tl-item.tone-good .tl-node { background: var(--green); }
+.tl-item.tone-warn .tl-node { background: var(--amber); }
+.tl-item.tone-bad .tl-node { background: var(--red); box-shadow: 0 0 0 4px var(--panel), 0 0 12px rgba(255,45,45,.8); }
+.tl-item.is-routine { padding-top: 4px; padding-bottom: 4px; }
+.tl-item.is-routine .tl-node { left: -4px; top: 12px; width: 7px; height: 7px; background: var(--faint); }
+.tl-time { font-size: .78rem; }
+.tl-body h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: .95rem; }
+.tl-body p { color: var(--dim); font-size: .86rem; overflow-wrap: anywhere; }
+.is-group summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--dim); font-size: .88rem; list-style: none; }
+.is-group summary::-webkit-details-marker { display: none; }
+.is-group summary::before { content: ''; width: 6px; height: 6px; border-right: 2px solid var(--dim); border-bottom: 2px solid var(--dim); transform: rotate(-45deg); transition: transform .15s; }
+.is-group details[open] summary::before { transform: rotate(45deg); }
+.count { padding: 0 8px; color: var(--text); font-size: .74rem; background: var(--panel2); border: 1px solid var(--line2); border-radius: 99px; }
+.until { font-size: .78rem; }
+.until .ts-ist, .until .ts-utc { display: inline; }
+.group-list { display: grid; gap: 6px; margin-top: 8px; }
+.group-list li { display: grid; grid-template-columns: 118px 1fr; gap: 16px; color: var(--dim); font-size: .8rem; }
+
+.incident { margin-top: 14px; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--line2); border-radius: 14px; }
+.incident.tone-bad { border-left-color: var(--red); }
+.incident.tone-warn { border-left-color: var(--amber); }
+.incident.tone-good { border-left-color: var(--green); }
+.incident summary { display: block; padding: 20px 22px; list-style: none; }
+.incident summary::-webkit-details-marker { display: none; }
+.incident summary:hover { background: rgba(255,255,255,.015); }
+.inc-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.inc-id { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.inc-pr { font-size: 1.35rem; font-weight: 800; letter-spacing: -.03em; }
+.inc-repo { color: var(--dim); font-size: .82rem; }
+.inc-run { margin-top: 4px; color: var(--dim); font-size: .74rem; overflow-wrap: anywhere; }
+.gist { display: grid; gap: 6px; max-width: 92ch; margin-top: 12px; }
+.gist-outcome { font-weight: 600; }
+.gist-cause { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; color: var(--dim); font-size: .88rem; overflow-wrap: anywhere; }
+.incident[open] .gist-cause { display: block; }
+.stages { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin-top: 18px; }
+.stages li { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-right: 8px; color: var(--dim); font-size: .74rem; }
+.stages li::before { content: ''; position: absolute; left: 14px; right: 0; top: 6px; height: 2px; background: var(--line2); }
+.stages li:last-child::before { display: none; }
+.stages li.st-done:has(+ .st-done)::before { background: var(--green); }
+.st-dot { position: relative; z-index: 1; width: 14px; height: 14px; background: var(--bg); border: 2px solid var(--faint); border-radius: 50%; }
+.st-done .st-dot { background: var(--green); border-color: var(--green); box-shadow: 0 0 10px rgba(61,220,132,.5); }
+.st-stop .st-dot { border-color: var(--red); animation: pulse 2.4s infinite; }
+.st-done .st-name { color: var(--text); }
+.st-stop .st-name { color: #FF9B9B; font-weight: 700; }
+.stage-note { margin-top: 10px; color: var(--dim); font-size: .78rem; }
+.inc-toggle { display: block; margin-top: 12px; color: var(--blue); font-size: .78rem; }
+.when-open, .incident[open] .when-closed { display: none; }
+.incident[open] .when-open { display: inline; }
+.inc-body { padding: 0 22px 22px; border-top: 1px solid var(--line); }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 20px; padding: 18px 0; }
+.sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 14px; }
+.sec { min-width: 0; padding: 16px 18px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
+.sec h4 { margin-bottom: 10px; color: var(--red-soft); font: 700 .72rem var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+.legend { margin-bottom: 4px; color: var(--dim); font-size: .85rem; }
+.notes .lines li::before { background: var(--blue); }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 64px; padding-top: 22px; color: var(--dim); font-size: .8rem; border-top: 1px solid var(--line); }
+
+@media (max-width: 900px) {
+  .tiles, .boundary, .session { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stages { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 14px; }
+  .stages li:nth-child(3)::before { display: none; }
+}
+@media (max-width: 600px) {
+  main { padding: 28px 16px 56px; }
+  .topbar-in { padding: 10px 16px; gap: 12px; }
+  .tiles { gap: 8px; }
+  .tile-value { font-size: 1.9rem; }
+  .bar-row { grid-template-columns: minmax(0, 1fr) 3rem; gap: 6px 12px; }
+  .bar-track { grid-column: 1 / -1; grid-row: 2; }
+  .bar-value { grid-column: 2; grid-row: 1; }
+  .boundary, .facts, .rules dl { grid-template-columns: 1fr; }
+  .tl-item { grid-template-columns: 1fr; padding-left: 18px; }
+  .group-list li { grid-template-columns: 1fr; gap: 2px; }
+  .strip figcaption { flex-direction: column; }
+  .strip .end { text-align: left; }
+  .panel, .incident summary { padding: 16px; }
+  .inc-body { padding: 0 16px 18px; }
+}
+@media print {
+  .topbar, .skip { display: none; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .section, .incident, .attn, .tile, .guard { break-inside: avoid; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  html { scroll-behavior: auto; }
+}
+</style>
+</head>
+<body>
+  <a class="skip" href="#attention">Skip to what needs attention</a>
+  <nav class="topbar" aria-label="Report sections"><div class="topbar-in">
+    <span class="brand"><span class="live" aria-hidden="true"></span>REDLINE</span>
+    <div class="links"><a href="#glance">Overview</a><a href="#attention">Attention<span class="n">5</span></a><a href="#outcomes">Outcomes</a><a href="#timeline">Timeline</a><a href="#incidents">Incidents</a><a href="#recovery">Recovery</a><a href="#notes">Notes</a></div>
+  </div></nav>
+  <main>
+  <header class="hero">
+    <p class="eyebrow">Night Shift <span>/</span> Session report</p>
+    <h1>Night Digest<span class="period" aria-hidden="true">.</span></h1>
+    <p class="verdict">4 incidents recorded. 4 need a human.</p>
+    <p class="lede">A read-only briefing assembled from the night's recorded watcher, run and proposal evidence.</p>
+    <dl class="session">
+      <div><dt>Session</dt><dd><strong class="sess-status">Recorded watcher stop</strong><span class="sess-note">Elapsed wall time between recorded watcher start and stop; it may include gaps.</span></dd></div>
+      <div><dt>Started</dt><dd><time datetime="2026-12-22T22:28:40.134Z"><span class="ts-utc">2026-12-22 22:28:40 UTC</span><span class="ts-ist">2026-12-23 03:58 IST</span></time></dd></div>
+      <div><dt>Ended</dt><dd><time datetime="2026-12-23T06:44:29.991Z"><span class="ts-utc">2026-12-23 06:44:29 UTC</span><span class="ts-ist">2026-12-23 12:14 IST</span></time></dd></div>
+      <div><dt>Duration</dt><dd>8h 15m 49s</dd></div>
+    </dl>
+    <figure class="strip" aria-label="Recorded events across the session">
+    <div class="strip-plot"><span class="tick tone-neutral" style="left:0.00%" title="Watcher started · 22:28:40 UTC"></span><span class="tick tone-neutral" style="left:0.00%" title="Investigation started · 22:28:40 UTC"></span><span class="tick tone-neutral" style="left:0.00%" title="Execution started · 22:28:40 UTC"></span><span class="tick tone-good" style="left:0.69%" title="Execution finished · 22:32:04 UTC"></span><span class="tick tone-neutral" style="left:0.69%" title="Investigation completed · 22:32:04 UTC"></span><span class="tick tone-neutral" style="left:0.69%" title="Investigation started · 22:32:04 UTC"></span><span class="tick tone-neutral" style="left:0.69%" title="Execution started · 22:32:04 UTC"></span><span class="tick tone-good" style="left:1.99%" title="Execution finished · 22:38:32 UTC"></span><span class="tick tone-neutral" style="left:1.99%" title="Investigation completed · 22:38:32 UTC"></span><span class="tick tone-neutral" style="left:1.99%" title="Investigation started · 22:38:32 UTC"></span><span class="tick tone-neutral" style="left:1.99%" title="Execution started · 22:38:32 UTC"></span><span class="tick tone-good" style="left:2.44%" title="Execution finished · 22:40:47 UTC"></span><span class="tick tone-neutral" style="left:2.44%" title="Investigation completed · 22:40:47 UTC"></span><span class="tick tone-neutral" style="left:2.44%" title="Investigation started · 22:40:47 UTC"></span><span class="tick tone-neutral" style="left:2.44%" title="Execution started · 22:40:47 UTC"></span><span class="tick tone-good" style="left:3.05%" title="Execution finished · 22:43:46 UTC"></span><span class="tick tone-neutral" style="left:3.05%" title="Investigation completed · 22:43:46 UTC"></span><span class="tick tone-bad" style="left:98.09%" title="Monitoring poll failed · 06:35:02 UTC"></span><span class="tick tone-neutral" style="left:100.00%" title="Watcher stopped · 06:44:29 UTC"></span><span class="strip-line"></span></div>
+    <figcaption><span><time datetime="2026-12-22T22:28:40.134Z"><span class="ts-utc">2026-12-22 22:28:40 UTC</span><span class="ts-ist">2026-12-23 03:58 IST</span></time></span>
+      <span class="strip-legend"><span class="lg tone-bad">problem</span><span class="lg tone-warn">attention</span><span class="lg tone-good">ok</span><span class="lg tone-neutral">other</span><span>Routine checkpoints are not drawn.</span></span>
+      <span class="end"><time datetime="2026-12-23T06:44:29.991Z"><span class="ts-utc">2026-12-23 06:44:29 UTC</span><span class="ts-ist">2026-12-23 12:14 IST</span></time></span></figcaption></figure>
+  </header>
+  <section class="section" id="glance" aria-labelledby="glance-heading">
+    <div class="section-head"><h2 id="glance-heading">Night at a glance</h2><p>Recorded counts for the session</p></div>
+    <div class="tiles"><article class="tile a-dim">
+    <h3>Monitoring polls</h3><p class="tile-value">96</p></article><article class="tile a-red">
+    <h3>Failures detected</h3><p class="tile-value">4</p></article><article class="tile a-blue">
+    <h3>PRs investigated</h3><p class="tile-value">4</p></article><article class="tile a-blue">
+    <h3>Verified plans</h3><p class="tile-value">3</p></article><article class="tile a-dim is-zero">
+    <h3>Repair attempts</h3><p class="tile-value">0</p></article><article class="tile a-green is-zero">
+    <h3>Validated repairs</h3><p class="tile-value">0</p></article><article class="tile a-red">
+    <h3>Escalations</h3><p class="tile-value">1</p></article><article class="tile a-amber">
+    <h3>Awaiting human approval</h3><p class="tile-value">3</p></article></div><details class="rules"><summary>How these numbers are counted</summary><dl><dt>Monitoring polls</dt><dd>Unique recorded poll.started events; missing records are not inferred.</dd><dt>Failures detected</dt><dd>Distinct incident records; watcher listings may be incomplete. 0 fixture/test run(s) are included.</dd><dt>PRs investigated</dt><dd>Distinct recorded repository and PR associations with investigation evidence; missing associations are unknown.</dd><dt>Verified plans</dt><dd>Plan dry-runs, not completed repairs.</dd><dt>Repair attempts</dt><dd>Distinct recorded attempt directories, including incomplete attempts.</dd><dt>Validated repairs</dt><dd>Strict worker, scope and local check evidence; not merged or Sonar-validated.</dd><dt>Escalations</dt><dd>Recorded escalation outcomes or plans.</dd><dt>Awaiting human approval</dt><dd>Recorded eligible handoffs or proposals awaiting a decision.</dd></dl></details>
+  </section>
+  <section class="section" id="attention" aria-labelledby="attention-heading">
+    <div class="section-head"><h2 id="attention-heading">Human attention</h2><p>What a person needs to review next</p></div>
+    <div class="attn-grid"><article class="attn tone-warn"><header><a class="chip" href="#inc-0">gh-dispatch-api-51174040981-a1-d7ef77</a><span class="badge warn">Verified plan</span></header><ul class="lines"><li>a plan is verified and no authorization artifact or repair attempt is recorded; review the handoff.</li></ul></article><article class="attn tone-warn"><header><a class="chip" href="#inc-1">gh-dispatch-api-51175741608-a1-d7ef77</a><span class="badge warn">Verified plan</span></header><ul class="lines"><li>a plan is verified and no authorization artifact or repair attempt is recorded; review the handoff.</li></ul></article><article class="attn tone-warn"><header><a class="chip" href="#inc-2">gh-dispatch-api-51178195065-a1-d7ef77</a><span class="badge warn">Verified plan</span></header><ul class="lines"><li>a plan is verified and no authorization artifact or repair attempt is recorded; review the handoff.</li></ul></article><article class="attn tone-bad"><header><a class="chip" href="#inc-3">gh-dispatch-api-51179756875-a1-d7ef77</a><span class="badge bad">Escalated</span></header><ul class="lines"><li>escalated — Dependency and lockfile changes affect the supply chain and need a human decision..</li><li>handoff blocked — plan action is escalate, not attempt_fix; plan risk is high; the plan requires human review; category dependency is not repairable by a worker; scope cannot be authorized: package.json is a protected path and cannot be authorized for a worker.</li></ul></article></div>
+  </section>
+  <section class="section" id="outcomes" aria-labelledby="outcomes-heading">
+    <div class="section-head"><h2 id="outcomes-heading">Outcome breakdown</h2><p>Each stage counted on its own; a plan is never a repair</p></div>
+    <ul class="bars"><li class="bar-row a-blue">
+      <div class="bar-text"><span class="bar-label">Investigated failures</span><span class="bar-note">Diagnosis or investigation count recorded.</span></div>
+      <div class="bar-track"><span class="bar-fill" style="width:100%"></span></div>
+      <span class="bar-value">4</span></li><li class="bar-row a-blue">
+      <div class="bar-text"><span class="bar-label">Verified plans</span><span class="bar-note">Verification is a plan dry-run.</span></div>
+      <div class="bar-track"><span class="bar-fill" style="width:75%"></span></div>
+      <span class="bar-value">3</span></li><li class="bar-row a-dim is-zero">
+      <div class="bar-text"><span class="bar-label">Repair attempts</span><span class="bar-note">Recorded attempts; a directory alone does not establish worker launch.</span></div>
+      <div class="bar-track"><span class="bar-fill" style="width:0%"></span></div>
+      <span class="bar-value">0</span></li><li class="bar-row a-green is-zero">
+      <div class="bar-text"><span class="bar-label">Validated repairs</span><span class="bar-note">Recorded worker success and passing required local checks; human review still applies.</span></div>
+      <div class="bar-track"><span class="bar-fill" style="width:0%"></span></div>
+      <span class="bar-value">0</span></li><li class="bar-row a-amber is-zero">
+      <div class="bar-text"><span class="bar-label">Rejected attempts</span><span class="bar-note">Only decisions bound to the recorded proposal are counted.</span></div>
+      <div class="bar-track"><span class="bar-fill" style="width:0%"></span></div>
+      <span class="bar-value">0</span></li><li class="bar-row a-red">
+      <div class="bar-text"><span class="bar-label">Escalated cases</span><span class="bar-note">Human decision is required.</span></div>
+      <div class="bar-track"><span class="bar-fill" style="width:25%"></span></div>
+      <span class="bar-value">1</span></li><li class="bar-row a-amber">
+      <div class="bar-text"><span class="bar-label">Unresolved incidents</span><span class="bar-note">Missing evidence, escalations, failed verification or pending action.</span></div>
+      <div class="bar-track"><span class="bar-fill" style="width:100%"></span></div>
+      <span class="bar-value">4</span></li></ul><div class="section-head" style="margin-top:34px"><h2 id="boundary-heading">Where Redline stops</h2><p>Standing product policy, not a measurement of this session</p></div>
+    <div class="boundary"><article class="guard"><span class="guard-n">01</span><h3>A plan is not a repair</h3><p>A verified plan is a dry run. Nothing is repaired until a human authorizes it and a worker runs.</p></article><article class="guard"><span class="guard-n">02</span><h3>Humans decide</h3><p>Approval records a decision only. Redline does not commit, push, open pull requests or merge.</p></article><article class="guard"><span class="guard-n">03</span><h3>Protected paths stay off-limits</h3><p>Authentication, secrets, environment, migrations, CI, lockfiles, dependencies and infrastructure are denied or escalated.</p></article><article class="guard"><span class="guard-n">04</span><h3>Uncertainty escalates</h3><p>High-risk or unclear cases stop at a person instead of guessing.</p></article></div>
+  </section>
+  <section class="section" id="timeline" aria-labelledby="timeline-heading">
+    <div class="section-head"><h2 id="timeline-heading">Incident timeline</h2><p>Recognized times in UTC, with IST for convenience</p></div>
+    <ol class="timeline"><li class="tl-day">2026-12-22 UTC</li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:28:40.134Z"><span class="ts-utc">22:28:40 UTC</span><span class="ts-ist">03:58 IST</span></time></div>
+    <div class="tl-body"><h3>Watcher started<span class="badge source-unknown">Unknown source</span></h3><p>No further details recorded.</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:28:40.963Z"><span class="ts-utc">22:28:40 UTC</span><span class="ts-ist">03:58 IST</span></time></div>
+    <div class="tl-body"><h3>Investigation started</h3><p>gh-dispatch-api-51174040981-a1-d7ef77 · workflow run 51174040981 · attempt 1 · PR #5 · job 158051051067</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:28:40.966Z"><span class="ts-utc">22:28:40 UTC</span><span class="ts-ist">03:58 IST</span></time></div>
+    <div class="tl-body"><h3>Execution started</h3><p>gh-dispatch-api-51174040981-a1-d7ef77; mode fresh; process 17032.</p></div></li><li class="tl-item tone-neutral is-routine is-group"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:28:41.023Z"><span class="ts-utc">22:28:41 UTC</span><span class="ts-ist">03:58 IST</span></time></div>
+    <div class="tl-body"><details><summary>Checkpoint saved<span class="count">×10</span><span class="until">through <time datetime="2026-12-22T22:32:04.029Z"><span class="ts-utc">22:32:04 UTC</span><span class="ts-ist">04:02 IST</span></time></span></summary><ul class="group-list"><li><time datetime="2026-12-22T22:28:41.023Z"><span class="ts-utc">22:28:41 UTC</span><span class="ts-ist">03:58 IST</span></time><span>gh-dispatch-api-51174040981-a1-d7ef77; phase after superstep; superstep 0.</span></li><li><time datetime="2026-12-22T22:28:44.889Z"><span class="ts-utc">22:28:44 UTC</span><span class="ts-ist">03:58 IST</span></time><span>gh-dispatch-api-51174040981-a1-d7ef77; phase after superstep; superstep 1.</span></li><li><time datetime="2026-12-22T22:32:02.043Z"><span class="ts-utc">22:32:02 UTC</span><span class="ts-ist">04:02 IST</span></time><span>gh-dispatch-api-51174040981-a1-d7ef77; phase after superstep; superstep 2.</span></li><li><time datetime="2026-12-22T22:32:02.062Z"><span class="ts-utc">22:32:02 UTC</span><span class="ts-ist">04:02 IST</span></time><span>gh-dispatch-api-51174040981-a1-d7ef77; phase after superstep; superstep 3.</span></li><li><time datetime="2026-12-22T22:32:03.957Z"><span class="ts-utc">22:32:03 UTC</span><span class="ts-ist">04:02 IST</span></time><span>gh-dispatch-api-51174040981-a1-d7ef77; phase after superstep; superstep 4.</span></li><li><time datetime="2026-12-22T22:32:03.972Z"><span class="ts-utc">22:32:03 UTC</span><span class="ts-ist">04:02 IST</span></time><span>gh-dispatch-api-51174040981-a1-d7ef77; phase after superstep; superstep 5.</span></li><li><time datetime="2026-12-22T22:32:03.983Z"><span class="ts-utc">22:32:03 UTC</span><span class="ts-ist">04:02 IST</span></time><span>gh-dispatch-api-51174040981-a1-d7ef77; phase after superstep; superstep 6.</span></li><li><time datetime="2026-12-22T22:32:04.013Z"><span class="ts-utc">22:32:04 UTC</span><span class="ts-ist">04:02 IST</span></time><span>gh-dispatch-api-51174040981-a1-d7ef77; phase after superstep; superstep 7.</span></li><li><time datetime="2026-12-22T22:32:04.023Z"><span class="ts-utc">22:32:04 UTC</span><span class="ts-ist">04:02 IST</span></time><span>gh-dispatch-api-51174040981-a1-d7ef77; phase after superstep; superstep 8.</span></li><li><time datetime="2026-12-22T22:32:04.029Z"><span class="ts-utc">22:32:04 UTC</span><span class="ts-ist">04:02 IST</span></time><span>gh-dispatch-api-51174040981-a1-d7ef77; phase finished; superstep 8.</span></li></ul></details></div></li><li class="tl-item tone-good"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:32:04.032Z"><span class="ts-utc">22:32:04 UTC</span><span class="ts-ist">04:02 IST</span></time></div>
+    <div class="tl-body"><h3>Execution finished<span class="badge good">OK</span></h3><p>gh-dispatch-api-51174040981-a1-d7ef77; succeeded; mode fresh; process 17032.</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:32:04.035Z"><span class="ts-utc">22:32:04 UTC</span><span class="ts-ist">04:02 IST</span></time></div>
+    <div class="tl-body"><h3>Investigation completed</h3><p>gh-dispatch-api-51174040981-a1-d7ef77 · workflow run 51174040981 · attempt 1 · PR #5 · job 158051051067 · fix_plan_verified</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:32:04.039Z"><span class="ts-utc">22:32:04 UTC</span><span class="ts-ist">04:02 IST</span></time></div>
+    <div class="tl-body"><h3>Investigation started</h3><p>gh-dispatch-api-51175741608-a1-d7ef77 · workflow run 51175741608 · attempt 1 · PR #6 · job 158056917200</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:32:04.041Z"><span class="ts-utc">22:32:04 UTC</span><span class="ts-ist">04:02 IST</span></time></div>
+    <div class="tl-body"><h3>Execution started</h3><p>gh-dispatch-api-51175741608-a1-d7ef77; mode fresh; process 17032.</p></div></li><li class="tl-item tone-neutral is-routine is-group"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:32:04.050Z"><span class="ts-utc">22:32:04 UTC</span><span class="ts-ist">04:02 IST</span></time></div>
+    <div class="tl-body"><details><summary>Checkpoint saved<span class="count">×10</span><span class="until">through <time datetime="2026-12-22T22:38:32.649Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time></span></summary><ul class="group-list"><li><time datetime="2026-12-22T22:32:04.050Z"><span class="ts-utc">22:32:04 UTC</span><span class="ts-ist">04:02 IST</span></time><span>gh-dispatch-api-51175741608-a1-d7ef77; phase after superstep; superstep 0.</span></li><li><time datetime="2026-12-22T22:32:09.570Z"><span class="ts-utc">22:32:09 UTC</span><span class="ts-ist">04:02 IST</span></time><span>gh-dispatch-api-51175741608-a1-d7ef77; phase after superstep; superstep 1.</span></li><li><time datetime="2026-12-22T22:38:29.061Z"><span class="ts-utc">22:38:29 UTC</span><span class="ts-ist">04:08 IST</span></time><span>gh-dispatch-api-51175741608-a1-d7ef77; phase after superstep; superstep 2.</span></li><li><time datetime="2026-12-22T22:38:30.734Z"><span class="ts-utc">22:38:30 UTC</span><span class="ts-ist">04:08 IST</span></time><span>gh-dispatch-api-51175741608-a1-d7ef77; phase after superstep; superstep 3.</span></li><li><time datetime="2026-12-22T22:38:32.594Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time><span>gh-dispatch-api-51175741608-a1-d7ef77; phase after superstep; superstep 4.</span></li><li><time datetime="2026-12-22T22:38:32.604Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time><span>gh-dispatch-api-51175741608-a1-d7ef77; phase after superstep; superstep 5.</span></li><li><time datetime="2026-12-22T22:38:32.613Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time><span>gh-dispatch-api-51175741608-a1-d7ef77; phase after superstep; superstep 6.</span></li><li><time datetime="2026-12-22T22:38:32.637Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time><span>gh-dispatch-api-51175741608-a1-d7ef77; phase after superstep; superstep 7.</span></li><li><time datetime="2026-12-22T22:38:32.643Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time><span>gh-dispatch-api-51175741608-a1-d7ef77; phase after superstep; superstep 8.</span></li><li><time datetime="2026-12-22T22:38:32.649Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time><span>gh-dispatch-api-51175741608-a1-d7ef77; phase finished; superstep 8.</span></li></ul></details></div></li><li class="tl-item tone-good"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:38:32.650Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time></div>
+    <div class="tl-body"><h3>Execution finished<span class="badge good">OK</span></h3><p>gh-dispatch-api-51175741608-a1-d7ef77; succeeded; mode fresh; process 17032.</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:38:32.653Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time></div>
+    <div class="tl-body"><h3>Investigation completed</h3><p>gh-dispatch-api-51175741608-a1-d7ef77 · workflow run 51175741608 · attempt 1 · PR #6 · job 158056917200 · fix_plan_verified</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:38:32.656Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time></div>
+    <div class="tl-body"><h3>Investigation started</h3><p>gh-dispatch-api-51178195065-a1-d7ef77 · workflow run 51178195065 · attempt 1 · PR #7 · job 158065456089</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:38:32.657Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time></div>
+    <div class="tl-body"><h3>Execution started</h3><p>gh-dispatch-api-51178195065-a1-d7ef77; mode fresh; process 17032.</p></div></li><li class="tl-item tone-neutral is-routine is-group"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:38:32.666Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time></div>
+    <div class="tl-body"><details><summary>Checkpoint saved<span class="count">×10</span><span class="until">through <time datetime="2026-12-22T22:40:47.241Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time></span></summary><ul class="group-list"><li><time datetime="2026-12-22T22:38:32.666Z"><span class="ts-utc">22:38:32 UTC</span><span class="ts-ist">04:08 IST</span></time><span>gh-dispatch-api-51178195065-a1-d7ef77; phase after superstep; superstep 0.</span></li><li><time datetime="2026-12-22T22:38:36.107Z"><span class="ts-utc">22:38:36 UTC</span><span class="ts-ist">04:08 IST</span></time><span>gh-dispatch-api-51178195065-a1-d7ef77; phase after superstep; superstep 1.</span></li><li><time datetime="2026-12-22T22:40:45.577Z"><span class="ts-utc">22:40:45 UTC</span><span class="ts-ist">04:10 IST</span></time><span>gh-dispatch-api-51178195065-a1-d7ef77; phase after superstep; superstep 2.</span></li><li><time datetime="2026-12-22T22:40:45.586Z"><span class="ts-utc">22:40:45 UTC</span><span class="ts-ist">04:10 IST</span></time><span>gh-dispatch-api-51178195065-a1-d7ef77; phase after superstep; superstep 3.</span></li><li><time datetime="2026-12-22T22:40:47.193Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time><span>gh-dispatch-api-51178195065-a1-d7ef77; phase after superstep; superstep 4.</span></li><li><time datetime="2026-12-22T22:40:47.202Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time><span>gh-dispatch-api-51178195065-a1-d7ef77; phase after superstep; superstep 5.</span></li><li><time datetime="2026-12-22T22:40:47.211Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time><span>gh-dispatch-api-51178195065-a1-d7ef77; phase after superstep; superstep 6.</span></li><li><time datetime="2026-12-22T22:40:47.231Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time><span>gh-dispatch-api-51178195065-a1-d7ef77; phase after superstep; superstep 7.</span></li><li><time datetime="2026-12-22T22:40:47.237Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time><span>gh-dispatch-api-51178195065-a1-d7ef77; phase after superstep; superstep 8.</span></li><li><time datetime="2026-12-22T22:40:47.241Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time><span>gh-dispatch-api-51178195065-a1-d7ef77; phase finished; superstep 8.</span></li></ul></details></div></li><li class="tl-item tone-good"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:40:47.242Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time></div>
+    <div class="tl-body"><h3>Execution finished<span class="badge good">OK</span></h3><p>gh-dispatch-api-51178195065-a1-d7ef77; succeeded; mode fresh; process 17032.</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:40:47.245Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time></div>
+    <div class="tl-body"><h3>Investigation completed</h3><p>gh-dispatch-api-51178195065-a1-d7ef77 · workflow run 51178195065 · attempt 1 · PR #7 · job 158065456089 · fix_plan_verified</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:40:47.248Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time></div>
+    <div class="tl-body"><h3>Investigation started</h3><p>gh-dispatch-api-51179756875-a1-d7ef77 · workflow run 51179756875 · attempt 1 · PR #8 · job 158070877668</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:40:47.249Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time></div>
+    <div class="tl-body"><h3>Execution started</h3><p>gh-dispatch-api-51179756875-a1-d7ef77; mode fresh; process 17032.</p></div></li><li class="tl-item tone-neutral is-routine is-group"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:40:47.258Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time></div>
+    <div class="tl-body"><details><summary>Checkpoint saved<span class="count">×10</span><span class="until">through <time datetime="2026-12-22T22:43:46.510Z"><span class="ts-utc">22:43:46 UTC</span><span class="ts-ist">04:13 IST</span></time></span></summary><ul class="group-list"><li><time datetime="2026-12-22T22:40:47.258Z"><span class="ts-utc">22:40:47 UTC</span><span class="ts-ist">04:10 IST</span></time><span>gh-dispatch-api-51179756875-a1-d7ef77; phase after superstep; superstep 0.</span></li><li><time datetime="2026-12-22T22:40:50.663Z"><span class="ts-utc">22:40:50 UTC</span><span class="ts-ist">04:10 IST</span></time><span>gh-dispatch-api-51179756875-a1-d7ef77; phase after superstep; superstep 1.</span></li><li><time datetime="2026-12-22T22:43:45.270Z"><span class="ts-utc">22:43:45 UTC</span><span class="ts-ist">04:13 IST</span></time><span>gh-dispatch-api-51179756875-a1-d7ef77; phase after superstep; superstep 2.</span></li><li><time datetime="2026-12-22T22:43:45.280Z"><span class="ts-utc">22:43:45 UTC</span><span class="ts-ist">04:13 IST</span></time><span>gh-dispatch-api-51179756875-a1-d7ef77; phase after superstep; superstep 3.</span></li><li><time datetime="2026-12-22T22:43:46.452Z"><span class="ts-utc">22:43:46 UTC</span><span class="ts-ist">04:13 IST</span></time><span>gh-dispatch-api-51179756875-a1-d7ef77; phase after superstep; superstep 4.</span></li><li><time datetime="2026-12-22T22:43:46.461Z"><span class="ts-utc">22:43:46 UTC</span><span class="ts-ist">04:13 IST</span></time><span>gh-dispatch-api-51179756875-a1-d7ef77; phase after superstep; superstep 5.</span></li><li><time datetime="2026-12-22T22:43:46.473Z"><span class="ts-utc">22:43:46 UTC</span><span class="ts-ist">04:13 IST</span></time><span>gh-dispatch-api-51179756875-a1-d7ef77; phase after superstep; superstep 6.</span></li><li><time datetime="2026-12-22T22:43:46.500Z"><span class="ts-utc">22:43:46 UTC</span><span class="ts-ist">04:13 IST</span></time><span>gh-dispatch-api-51179756875-a1-d7ef77; phase after superstep; superstep 7.</span></li><li><time datetime="2026-12-22T22:43:46.506Z"><span class="ts-utc">22:43:46 UTC</span><span class="ts-ist">04:13 IST</span></time><span>gh-dispatch-api-51179756875-a1-d7ef77; phase after superstep; superstep 8.</span></li><li><time datetime="2026-12-22T22:43:46.510Z"><span class="ts-utc">22:43:46 UTC</span><span class="ts-ist">04:13 IST</span></time><span>gh-dispatch-api-51179756875-a1-d7ef77; phase finished; superstep 8.</span></li></ul></details></div></li><li class="tl-item tone-good"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:43:46.511Z"><span class="ts-utc">22:43:46 UTC</span><span class="ts-ist">04:13 IST</span></time></div>
+    <div class="tl-body"><h3>Execution finished<span class="badge good">OK</span></h3><p>gh-dispatch-api-51179756875-a1-d7ef77; succeeded; mode fresh; process 17032.</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-22T22:43:46.513Z"><span class="ts-utc">22:43:46 UTC</span><span class="ts-ist">04:13 IST</span></time></div>
+    <div class="tl-body"><h3>Investigation completed</h3><p>gh-dispatch-api-51179756875-a1-d7ef77 · workflow run 51179756875 · attempt 1 · PR #8 · job 158070877668 · escalated</p></div></li><li class="tl-day">2026-12-23 UTC</li><li class="tl-item tone-bad"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-23T06:35:02.149Z"><span class="ts-utc">06:35:02 UTC</span><span class="ts-ist">12:05 IST</span></time></div>
+    <div class="tl-body"><h3>Monitoring poll failed<span class="badge source-unknown">Unknown source</span><span class="badge bad">Problem</span></h3><p>GITHUB_NETWORK_ERROR · cannot reach GitHub for /repos/[redacted]/actions/runs (UND_ERR_CONNECT_TIMEOUT)</p></div></li><li class="tl-item tone-neutral"><span class="tl-node" aria-hidden="true"></span>
+    <div class="tl-time"><time datetime="2026-12-23T06:44:29.991Z"><span class="ts-utc">06:44:29 UTC</span><span class="ts-ist">12:14 IST</span></time></div>
+    <div class="tl-body"><h3>Watcher stopped<span class="badge source-unknown">Unknown source</span></h3><p>No further details recorded.</p></div></li></ol>
+  </section>
+  <section class="section" id="incidents" aria-labelledby="incidents-heading">
+    <div class="section-head"><h2 id="incidents-heading">PR investigation details</h2><p>Evidence and context per incident</p></div>
+    <p class="legend">GitHub API recorded: source metadata identifies GitHub &middot; Fixture: simulated data &middot; Unknown: provenance not established. Source labels are based on recorded evidence. The stage tracker shows which stages have recorded evidence; it does not infer anything that was not recorded.</p><details class="incident tone-warn" id="inc-0">
+    <summary>
+      <div class="inc-top"><div class="inc-id"><span class="inc-pr">PR #5</span><span class="inc-repo">[redacted]</span></div>
+        <div class="badges"><span class="badge source-real">GitHub API recorded</span> <span class="badge warn"><span class="sr-only">Tone: warn. </span>Verified plan</span></div></div>
+      <p class="inc-run">gh-dispatch-api-51174040981-a1-d7ef77</p>
+      <div class="gist"><p class="gist-outcome">A repair plan was verified and is ready for the coding worker; no code has been changed..</p><p class="gist-cause">Root cause (investigator assessment, not proven): The type check step failed because the `insuranceMinimumPremium` field in `src/pricing/rates.ts` is incorrectly typed as a string in the configuration, but the code expects a number. This causes a TypeScript error where a string value is being assigned to a numeric parameter..</p></div>
+      <ol class="stages" aria-label="Pipeline stages with recorded evidence"><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Investigated</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Localized</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Sonar</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Plan</span><span class="sr-only"> recorded</span></li><li class="st-stop"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Repair attempt</span><span class="sr-only"> not recorded</span></li><li class="st-none"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Human decision</span><span class="sr-only"> not recorded</span></li></ol><p class="stage-note">Nothing is recorded after: Plan.</p>
+      <span class="inc-toggle"><span class="when-closed">Show evidence</span><span class="when-open">Hide evidence</span></span>
+    </summary>
+    <div class="inc-body">
+      <dl class="facts">
+        <div><dt>Repository</dt><dd>[redacted]</dd></div>
+        <div><dt>Pull request</dt><dd>#5</dd></div>
+        <div><dt>Workflow run</dt><dd>#51174040981</dd></div>
+        <div><dt>Job</dt><dd>verify</dd></div>
+        <div><dt>Job ID</dt><dd>158051051067</dd></div>
+        <div><dt>Failed step</dt><dd>Type check</dd></div>
+      </dl><div class="sec-grid"><section class="sec"><h4>Investigation</h4><ul class="lines"><li>Recorded outcome: fix plan verified.</li><li>Report headline: A repair plan was verified and is ready for the coding worker; no code has been changed..</li><li>Category: type check; confidence: 95%.</li><li>Root cause (investigator assessment, not proven): The type check step failed because the `insuranceMinimumPremium` field in `src/pricing/rates.ts` is incorrectly typed as a string in the configuration, but the code expects a number. This causes a TypeScript error where a string value is being assigned to a numeric parameter..</li><li>Cited evidence (retained log lines):</li><li class="code">Line 185: ##[error]src/pricing/rates.ts(74,19): error TS2345: Argument of type &#39;string | 150&#39; is not assignable to parameter of type &#39;number&#39;.</li></ul></section><section class="sec"><h4>Localization</h4><ul class="lines"><li>Localization: not applicable — no_failing_test_in_log.</li><li>Related source files not established.</li><li>Changed files in failure input: src/pricing/rates.ts.</li></ul></section><section class="sec"><h4>SonarQube</h4><ul class="lines"><li>Status: available; analysis scope: baseline main.</li><li>Analysis commit match to failing commit: different; quality gate: OK.</li><li class="note">Main-branch baseline only: this is not PR-specific validation or validation of a repair.</li><li>SonarQube has no analysis of pull request #5; these are the main-branch baseline figures, which say nothing about this change</li><li class="note">No repaired-code quality gate is established by the investigation report.</li></ul></section><section class="sec"><h4>Repair plan</h4><ul class="lines"><li>Action: attempt fix; risk: medium; policy rule: type-error-fix.</li><li>Plan: Attempt a medium-risk type_check fix limited to src/pricing/rates.ts..</li><li>Expected scope: src/pricing/rates.ts.</li><li>Verification: passed (plan-dry-run).</li><li class="note">A verified plan is a dry run, not a repair or passing code checks.</li></ul></section></div>
+    </div>
+  </details><details class="incident tone-warn" id="inc-1">
+    <summary>
+      <div class="inc-top"><div class="inc-id"><span class="inc-pr">PR #6</span><span class="inc-repo">[redacted]</span></div>
+        <div class="badges"><span class="badge source-real">GitHub API recorded</span> <span class="badge warn"><span class="sr-only">Tone: warn. </span>Verified plan</span></div></div>
+      <p class="inc-run">gh-dispatch-api-51175741608-a1-d7ef77</p>
+      <div class="gist"><p class="gist-outcome">A repair plan was verified and is ready for the coding worker; no code has been changed..</p><p class="gist-cause">Root cause (investigator assessment, not proven): The test `estimateDelivery` fails because the expected date &#39;2026-12-24&#39; does not match the actual date &#39;2026-12-23&#39; when calculating delivery for a shipment handed over on a Saturday (2026-12-19). Similarly, the test fails for a holiday scenario where the expected date &#39;2026-12-31&#39; does not match the actual date &#39;2026-12-30&#39;. This indicates a bug in the date calculation logic for handling weekends and holidays..</p></div>
+      <ol class="stages" aria-label="Pipeline stages with recorded evidence"><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Investigated</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Localized</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Sonar</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Plan</span><span class="sr-only"> recorded</span></li><li class="st-stop"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Repair attempt</span><span class="sr-only"> not recorded</span></li><li class="st-none"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Human decision</span><span class="sr-only"> not recorded</span></li></ol><p class="stage-note">Nothing is recorded after: Plan.</p>
+      <span class="inc-toggle"><span class="when-closed">Show evidence</span><span class="when-open">Hide evidence</span></span>
+    </summary>
+    <div class="inc-body">
+      <dl class="facts">
+        <div><dt>Repository</dt><dd>[redacted]</dd></div>
+        <div><dt>Pull request</dt><dd>#6</dd></div>
+        <div><dt>Workflow run</dt><dd>#51175741608</dd></div>
+        <div><dt>Job</dt><dd>verify</dd></div>
+        <div><dt>Job ID</dt><dd>158056917200</dd></div>
+        <div><dt>Failed step</dt><dd>Test</dd></div>
+      </dl><div class="sec-grid"><section class="sec"><h4>Investigation</h4><ul class="lines"><li>Recorded outcome: fix plan verified.</li><li>Report headline: A repair plan was verified and is ready for the coding worker; no code has been changed..</li><li>Category: test; confidence: 95%.</li><li>Root cause (investigator assessment, not proven): The test `estimateDelivery` fails because the expected date &#39;2026-12-24&#39; does not match the actual date &#39;2026-12-23&#39; when calculating delivery for a shipment handed over on a Saturday (2026-12-19). Similarly, the test fails for a holiday scenario where the expected date &#39;2026-12-31&#39; does not match the actual date &#39;2026-12-30&#39;. This indicates a bug in the date calculation logic for handling weekends and holidays..</li><li>Cited evidence (retained log lines):</li><li class="code">Line 222: AssertionError: expected &#39;2026-12-23&#39; to be &#39;2026-12-24&#39; // Object.is equality</li><li class="code">Line 224: Expected: &quot;2026-12-24&quot;</li><li class="code">Line 225: Received: &quot;2026-12-23&quot;</li><li class="code">Line 238: AssertionError: expected &#39;2026-12-30&#39; to be &#39;2026-12-31&#39; // Object.is equality</li><li class="code">Line 241: Received: &quot;2026-12-30&quot;</li><li class="code">Line 272: Received: &quot;2026-12-30&quot;</li></ul></section><section class="sec"><h4>Localization</h4><ul class="lines"><li>Localization: localized.</li><li>Related files: src/shipments/eta.ts (confirmed).</li><li>Changed files in failure input: src/shipments/eta.ts.</li></ul></section><section class="sec"><h4>SonarQube</h4><ul class="lines"><li>Status: available; analysis scope: baseline main.</li><li>Analysis commit match to failing commit: different; quality gate: OK.</li><li class="note">Main-branch baseline only: this is not PR-specific validation or validation of a repair.</li><li>SonarQube has no analysis of pull request #6; these are the main-branch baseline figures, which say nothing about this change</li><li class="note">No repaired-code quality gate is established by the investigation report.</li></ul></section><section class="sec"><h4>Repair plan</h4><ul class="lines"><li>Action: attempt fix; risk: medium; policy rule: test-fix-with-reproduction.</li><li>Plan: Attempt a medium-risk test fix limited to src/shipments/eta.ts..</li><li>Expected scope: src/shipments/eta.ts.</li><li>Verification: passed (plan-dry-run).</li><li class="note">A verified plan is a dry run, not a repair or passing code checks.</li></ul></section></div>
+    </div>
+  </details><details class="incident tone-warn" id="inc-2">
+    <summary>
+      <div class="inc-top"><div class="inc-id"><span class="inc-pr">PR #7</span><span class="inc-repo">[redacted]</span></div>
+        <div class="badges"><span class="badge source-real">GitHub API recorded</span> <span class="badge warn"><span class="sr-only">Tone: warn. </span>Verified plan</span></div></div>
+      <p class="inc-run">gh-dispatch-api-51178195065-a1-d7ef77</p>
+      <div class="gist"><p class="gist-outcome">A repair plan was verified and is ready for the coding worker; no code has been changed..</p><p class="gist-cause">Root cause (investigator assessment, not proven): The linter (ESLint) detected an explicit &#39;any&#39; type in the file `src/tracking/trackingNumber.ts` at line 9, which violates the rule `@typescript-eslint/no-explicit-any`..</p></div>
+      <ol class="stages" aria-label="Pipeline stages with recorded evidence"><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Investigated</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Localized</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Sonar</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Plan</span><span class="sr-only"> recorded</span></li><li class="st-stop"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Repair attempt</span><span class="sr-only"> not recorded</span></li><li class="st-none"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Human decision</span><span class="sr-only"> not recorded</span></li></ol><p class="stage-note">Nothing is recorded after: Plan.</p>
+      <span class="inc-toggle"><span class="when-closed">Show evidence</span><span class="when-open">Hide evidence</span></span>
+    </summary>
+    <div class="inc-body">
+      <dl class="facts">
+        <div><dt>Repository</dt><dd>[redacted]</dd></div>
+        <div><dt>Pull request</dt><dd>#7</dd></div>
+        <div><dt>Workflow run</dt><dd>#51178195065</dd></div>
+        <div><dt>Job</dt><dd>verify</dd></div>
+        <div><dt>Job ID</dt><dd>158065456089</dd></div>
+        <div><dt>Failed step</dt><dd>Lint</dd></div>
+      </dl><div class="sec-grid"><section class="sec"><h4>Investigation</h4><ul class="lines"><li>Recorded outcome: fix plan verified.</li><li>Report headline: A repair plan was verified and is ready for the coding worker; no code has been changed..</li><li>Category: lint; confidence: 95%.</li><li>Root cause (investigator assessment, not proven): The linter (ESLint) detected an explicit &#39;any&#39; type in the file `src/tracking/trackingNumber.ts` at line 9, which violates the rule `@typescript-eslint/no-explicit-any`..</li><li>Cited evidence (retained log lines):</li><li class="code">Line 176: ##[error]  9:37  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any</li></ul></section><section class="sec"><h4>Localization</h4><ul class="lines"><li>Localization: not applicable — no_failing_test_in_log.</li><li>Related source files not established.</li><li>Changed files in failure input: src/tracking/trackingNumber.ts.</li></ul></section><section class="sec"><h4>SonarQube</h4><ul class="lines"><li>Status: available; analysis scope: baseline main.</li><li>Analysis commit match to failing commit: different; quality gate: OK.</li><li class="note">Main-branch baseline only: this is not PR-specific validation or validation of a repair.</li><li>SonarQube has no analysis of pull request #7; these are the main-branch baseline figures, which say nothing about this change</li><li class="note">No repaired-code quality gate is established by the investigation report.</li></ul></section><section class="sec"><h4>Repair plan</h4><ul class="lines"><li>Action: attempt fix; risk: low; policy rule: lint-auto-fix.</li><li>Plan: Attempt a low-risk lint fix limited to src/tracking/trackingNumber.ts..</li><li>Expected scope: src/tracking/trackingNumber.ts.</li><li>Verification: passed (plan-dry-run).</li><li class="note">A verified plan is a dry run, not a repair or passing code checks.</li></ul></section></div>
+    </div>
+  </details><details class="incident tone-bad" id="inc-3" open>
+    <summary>
+      <div class="inc-top"><div class="inc-id"><span class="inc-pr">PR #8</span><span class="inc-repo">[redacted]</span></div>
+        <div class="badges"><span class="badge source-real">GitHub API recorded</span> <span class="badge bad"><span class="sr-only">Tone: bad. </span>Escalated</span></div></div>
+      <p class="inc-run">gh-dispatch-api-51179756875-a1-d7ef77</p>
+      <div class="gist"><p class="gist-outcome">Escalated to a human; no code was changed..</p><p class="gist-cause">Root cause (investigator assessment, not proven): The npm ci command failed because the package-lock.json does not match the updated package.json after bumping @types/node to v24.19.5, causing version conflicts with @types/node@22.20.8 and undici-types@6.21.0 in the lock file..</p></div>
+      <ol class="stages" aria-label="Pipeline stages with recorded evidence"><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Investigated</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Localized</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Sonar</span><span class="sr-only"> recorded</span></li><li class="st-done"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Plan</span><span class="sr-only"> recorded</span></li><li class="st-stop"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Repair attempt</span><span class="sr-only"> not recorded</span></li><li class="st-none"><span class="st-dot" aria-hidden="true"></span><span class="st-name">Human decision</span><span class="sr-only"> not recorded</span></li></ol><p class="stage-note">Nothing is recorded after: Plan.</p>
+      <span class="inc-toggle"><span class="when-closed">Show evidence</span><span class="when-open">Hide evidence</span></span>
+    </summary>
+    <div class="inc-body">
+      <dl class="facts">
+        <div><dt>Repository</dt><dd>[redacted]</dd></div>
+        <div><dt>Pull request</dt><dd>#8</dd></div>
+        <div><dt>Workflow run</dt><dd>#51179756875</dd></div>
+        <div><dt>Job</dt><dd>verify</dd></div>
+        <div><dt>Job ID</dt><dd>158070877668</dd></div>
+        <div><dt>Failed step</dt><dd>Install dependencies</dd></div>
+      </dl><div class="sec-grid"><section class="sec"><h4>Investigation</h4><ul class="lines"><li>Recorded outcome: escalated.</li><li>Report headline: Escalated to a human; no code was changed..</li><li>Category: dependency; confidence: 95%.</li><li>Root cause (investigator assessment, not proven): The npm ci command failed because the package-lock.json does not match the updated package.json after bumping @types/node to v24.19.5, causing version conflicts with @types/node@22.20.8 and undici-types@6.21.0 in the lock file..</li><li>Cited evidence (retained log lines):</li><li class="code">Line 163: npm error `npm ci` can only install packages when your package.json and package-lock.json or npm-shrinkwrap.json are in sync. Please update your lock file with `npm install` before continuing.</li><li class="code">Line 165: npm error Invalid: lock file&#39;s @types/node@22.20.8 does not satisfy @types/node@24.19.5</li><li class="code">Line 166: npm error Invalid: lock file&#39;s undici-types@6.21.0 does not satisfy undici-types@7.24.6</li></ul></section><section class="sec"><h4>Localization</h4><ul class="lines"><li>Localization: not applicable — no_failing_test_in_log.</li><li>Related source files not established.</li><li>Changed files in failure input: package.json.</li></ul></section><section class="sec"><h4>SonarQube</h4><ul class="lines"><li>Status: available; analysis scope: baseline main.</li><li>Analysis commit match to failing commit: different; quality gate: OK.</li><li class="note">Main-branch baseline only: this is not PR-specific validation or validation of a repair.</li><li>SonarQube has no analysis of pull request #8; these are the main-branch baseline figures, which say nothing about this change</li><li class="note">No repaired-code quality gate is established by the investigation report.</li></ul></section><section class="sec"><h4>Repair plan</h4><ul class="lines"><li>Action: escalate; risk: high; policy rule: dependency-change-needs-approval.</li><li>Plan: Make no code change; escalate to a human with the evidence gathered..</li><li>Expected scope: package.json.</li><li>Verification: passed (plan-dry-run).</li><li class="note">A verified plan is a dry run, not a repair or passing code checks.</li></ul></section></div>
+    </div>
+  </details>
+  </section>
+  <section class="section" id="recovery" aria-labelledby="recovery-heading">
+    <div class="section-head"><h2 id="recovery-heading">Recovery and reliability</h2><p>Reported recovery activity</p></div>
+    <div class="panel"><ul class="lines"><li>gh-dispatch-api-51174040981-a1-d7ef77: 10 checkpoint record(s), 0 resumed process(es), 0 resumed process(es) with a recorded successful finish; source real.</li><li>gh-dispatch-api-51175741608-a1-d7ef77: 10 checkpoint record(s), 0 resumed process(es), 0 resumed process(es) with a recorded successful finish; source real.</li><li>gh-dispatch-api-51178195065-a1-d7ef77: 10 checkpoint record(s), 0 resumed process(es), 0 resumed process(es) with a recorded successful finish; source real.</li><li>gh-dispatch-api-51179756875-a1-d7ef77: 10 checkpoint record(s), 0 resumed process(es), 0 resumed process(es) with a recorded successful finish; source real.</li><li>1 watcher poll failure(s) were recorded; see the timeline for recorded codes.</li></ul></div><p class="callout">Recorded checkpoints and resumptions describe what happened in these runs. A recovery test or fixture does not prove unattended production reliability.</p>
+  </section>
+  <section class="section" id="notes" aria-labelledby="notes-heading">
+    <div class="section-head"><h2 id="notes-heading">Notes and caveats</h2><p>Gaps in the source data</p></div>
+    <div class="panel notes"><ul class="lines"><li>1 monitoring poll failure(s) were recorded; uninterrupted coverage is not established.</li><li>Counts describe recorded evidence, not every failure in GitHub. Watcher lookback can include failures from before this session.</li><li>Raw logs, Markdown, diffs and worker output are not embedded. Sensitive values are filtered on a best-effort basis; review before sharing.</li></ul></div>
+  </section>
+  <footer><span>Redline &middot; Night Digest &middot; Recognized timestamps are shown in UTC, with IST as a convenience.</span><span>Review before sharing publicly.</span></footer>
+</main></body>
+</html>
